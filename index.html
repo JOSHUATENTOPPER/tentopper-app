@@ -1672,3 +1672,9 @@ function priceAtSec(s, t) {
   }, 250);
 })();
 </script>
+<style>.chips .btn{width:auto}</style>
+<div id="buildTag" style="position:fixed;top:2px;right:6px;font-size:10px;color:#8b95a3;z-index:20">build 10</div>
+<script>
+document.getElementById("buildTag").textContent =
+  "build 10" + (document.getElementById("qChart") ? ", game ok" : ", game not running");
+</script>
