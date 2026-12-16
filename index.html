@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tentopper</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root {
+    --bg: var(--tg-theme-bg-color, #12161c);
+    --panel: var(--tg-theme-secondary-bg-color, #1b212a);
+    --text: var(--tg-theme-text-color, #eef1f5);
+    --muted: var(--tg-theme-hint-color, #8b95a3);
+    --accent: var(--tg-theme-button-color, #3b82f6);
+    --accent-text: var(--tg-theme-button-text-color, #ffffff);
+    --up: #2fbf71;
+    --down: #ec5b5b;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: var(--tg-theme-bg-color, #ffffff);
+      --panel: var(--tg-theme-secondary-bg-color, #f1f3f6);
+      --text: var(--tg-theme-text-color, #14171c);
+      --muted: var(--tg-theme-hint-color, #6b7480);
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    padding: max(20px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom));
+    max-width: 480px;
+    margin: 0 auto;
+    line-height: 1.4;
+  }
+  h1 { font-size: 1.1rem; font-weight: 600; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: 0.9rem; margin: 0 0 24px; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 28px; }
+  .tab {
+    flex: 1; padding: 10px 0; border: 0; border-radius: 10px;
+    background: var(--panel); color: var(--muted);
+    font: inherit; font-weight: 600; cursor: pointer;
+  }
+  .tab[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
+  .tab:focus-visible, .refresh:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+  .pair { color: var(--muted); font-size: 0.9rem; margin: 0; }
+  .price {
+    font-size: clamp(2.4rem, 12vw, 3.4rem);
+    font-weight: 700; letter-spacing: -0.02em;
+    margin: 2px 0 6px;
+    font-variant-numeric: tabular-nums;
+    transition: color 0.4s;
+  }
+  .price.up { color: var(--up); }
+  .price.down { color: var(--down); }
+  .change { font-size: 1rem; font-weight: 600; margin: 0; font-variant-numeric: tabular-nums; }
+  .change.up { color: var(--up); }
+  .change.down { color: var(--down); }
+  .note { color: var(--muted); font-size: 0.8rem; margin-top: 6px; }
+  .status { margin-top: 28px; color: var(--muted); font-size: 0.85rem; min-height: 1.2em; }
+  .status.error { color: var(--down); }
+  .refresh {
+    display: none; margin-top: 16px; width: 100%; padding: 12px; border: 0;
+    border-radius: 10px; background: var(--accent); color: var(--accent-text);
+    font: inherit; font-weight: 600; cursor: pointer;
+  }
+  .refresh.show { display: block; }
+  .disclaimer { margin-top: 32px; color: var(--muted); font-size: 0.75rem; }
+</style>
+</head>
+<body>
+  <h1 id="greeting">Hi there</h1>
+  <p class="sub">Live prices, updated every 15 seconds.</p>
+
+  <div class="tabs" role="group" aria-label="Choose a coin">
+    <button class="tab" data-sym="BTC" aria-pressed="true">BTC</button>
+    <button class="tab" data-sym="ETH" aria-pressed="false">ETH</button>
+    <button class="tab" data-sym="SOL" aria-pressed="false">SOL</button>
+  </div>
+
+  <p class="pair" id="pair">BTC / USD</p>
+  <p class="price" id="price">--</p>
+  <p class="change" id="change">&nbsp;</p>
+  <p class="note">Change is measured since 00:00 UTC today.</p>
+
+  <p class="status" id="status" role="status">Loading...</p>
+  <button class="refresh" id="refreshBtn">Refresh prices</button>
+
+  <p class="disclaimer">For information only. Not financial advice.</p>
+
+<script>
+  const tg = window.Telegram && window.Telegram.WebApp;
+  if (tg) { tg.ready(); tg.expand(); }
+
+  const user = tg && tg.initDataUnsafe && tg.initDataUnsafe.user;
+  document.getElementById("greeting").textContent =
+    user && user.first_name ? "Hi, " + user.first_name : "Hi there";
+
+  const PAIRS = { BTC: "XBTUSD", ETH: "ETHUSD", SOL: "SOLUSD" };
+  const els = {
+    pair: document.getElementById("pair"),
+    price: document.getElementById("price"),
+    change: document.getElementById("change"),
+    status: document.getElementById("status"),
+  };
+  let current = "BTC";
+  let lastPrice = null;
+
+  async function fetchFromKraken(sym) {
+    const res = await fetch("https://api.kraken.com/0/public/Ticker?pair=" + PAIRS[sym]);
+    const data = await res.json();
+    if (data.error && data.error.length) throw new Error(data.error[0]);
+    const t = Object.values(data.result)[0];
+    return { price: parseFloat(t.c[0]), open: parseFloat(t.o) };
+  }
+
+  async function fetchFromCoinbase(sym) {
+    const res = await fetch("https://api.coinbase.com/v2/prices/" + sym + "-USD/spot");
+    const data = await res.json();
+    return { price: parseFloat(data.data.amount), open: null };
+  }
+
+  function fmt(n) {
+    const digits = n < 10 ? 4 : 2;
+    return "$" + n.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  }
+
+  async function load() {
+    els.status.className = "status";
+    els.status.textContent = "Updating...";
+    let quote;
+    try {
+      try { quote = await fetchFromKraken(current); }
+      catch (e) { quote = await fetchFromCoinbase(current); }
+    } catch (err) {
+      els.status.className = "status error";
+      els.status.textContent = "Couldn't load prices. Check your connection, then tap Refresh.";
+      return;
+    }
+    els.pair.textContent = current + " / USD";
+    els.price.textContent = fmt(quote.price);
+
+    els.price.className = "price";
+    if (lastPrice !== null && quote.price !== lastPrice) {
+      els.price.classList.add(quote.price > lastPrice ? "up" : "down");
+    }
+    lastPrice = quote.price;
+
+    if (quote.open) {
+      const pct = (quote.price / quote.open - 1) * 100;
+      const sign = pct >= 0 ? "+" : "";
+      els.change.textContent = sign + pct.toFixed(2) + "% today";
+      els.change.className = "change " + (pct >= 0 ? "up" : "down");
+    } else {
+      els.change.innerHTML = "&nbsp;";
+      els.change.className = "change";
+    }
+    els.status.textContent = "Updated " + new Date().toLocaleTimeString();
+  }
+
+  document.querySelectorAll(".tab").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      current = btn.dataset.sym;
+      lastPrice = null;
+      document.querySelectorAll(".tab").forEach(function (b) {
+        b.setAttribute("aria-pressed", String(b === btn));
+      });
+      els.price.textContent = "--";
+      els.change.innerHTML = "&nbsp;";
+      load();
+    });
+  });
+
+  const refreshBtn = document.getElementById("refreshBtn");
+  refreshBtn.addEventListener("click", load);
+
+  if (tg && tg.MainButton) {
+    tg.MainButton.setText("Refresh prices");
+    tg.MainButton.show();
+    tg.MainButton.onClick(load);
+  } else {
+    refreshBtn.classList.add("show");
+  }
+
+  load();
+  setInterval(load, 15000);
+</script>
+</body>
+</html>
