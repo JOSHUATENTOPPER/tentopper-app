@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Tentopper</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
 <style>
   :root {
     --bg: var(--tg-theme-bg-color, #12161c);
@@ -28,203 +29,370 @@
   html, body { margin: 0; background: var(--bg); color: var(--text); }
   body {
     font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    padding: max(20px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom));
-    max-width: 480px;
-    margin: 0 auto;
-    line-height: 1.4;
+    padding: max(20px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+    max-width: 520px; margin: 0 auto; line-height: 1.4;
   }
   h1 { font-size: 1.1rem; font-weight: 600; margin: 0 0 4px; }
-  .sub { color: var(--muted); font-size: 0.9rem; margin: 0 0 24px; }
-  .tabs { display: flex; gap: 8px; margin-bottom: 28px; }
-  .tab {
+  .sub { color: var(--muted); font-size: 0.9rem; margin: 0 0 20px; }
+  .row { display: flex; gap: 8px; margin-bottom: 12px; }
+  .btn {
     flex: 1; padding: 10px 0; border: 0; border-radius: 10px;
     background: var(--panel); color: var(--muted);
     font: inherit; font-weight: 600; cursor: pointer;
   }
-  .tab[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
-  .pair { color: var(--muted); font-size: 0.9rem; margin: 0; }
+  .btn[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
+  .btn.small { padding: 7px 0; font-size: 0.85rem; }
+  .pair { color: var(--muted); font-size: 0.9rem; margin: 16px 0 0; }
   .price {
-    font-size: clamp(2.4rem, 12vw, 3.4rem);
-    font-weight: 700; letter-spacing: -0.02em;
-    margin: 2px 0 6px;
-    font-variant-numeric: tabular-nums;
-    transition: color 0.4s;
+    font-size: clamp(2.2rem, 11vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em;
+    margin: 2px 0 4px; font-variant-numeric: tabular-nums; transition: color 0.4s;
   }
-  .price.up { color: var(--up); }
-  .price.down { color: var(--down); }
-  .change { font-size: 1rem; font-weight: 600; margin: 0; font-variant-numeric: tabular-nums; }
-  .change.up { color: var(--up); }
-  .change.down { color: var(--down); }
-  .note { color: var(--muted); font-size: 0.8rem; margin-top: 6px; }
-  .status { margin-top: 28px; color: var(--muted); font-size: 0.85rem; min-height: 1.2em; word-break: break-word; }
+  .price.up { color: var(--up); } .price.down { color: var(--down); }
+  .change { font-size: 1rem; font-weight: 600; margin: 0 0 14px; font-variant-numeric: tabular-nums; min-height: 1.4em; }
+  .change.up { color: var(--up); } .change.down { color: var(--down); }
+  #chart { height: 320px; border-radius: 12px; background: var(--panel); overflow: hidden; }
+  .legend { font-size: 0.78rem; color: var(--muted); margin: 8px 0 0; }
+  .legend b { font-weight: 600; margin-right: 10px; }
+  .card { background: var(--panel); border-radius: 12px; padding: 14px 16px; margin-top: 16px; }
+  .bias { font-size: 1.15rem; font-weight: 700; margin: 0 0 6px; }
+  .bias.up { color: var(--up); } .bias.down { color: var(--down); }
+  .bias small { color: var(--muted); font-weight: 500; font-size: 0.85rem; margin-left: 6px; }
+  .notes { margin: 0; padding-left: 18px; color: var(--muted); font-size: 0.85rem; }
+  .plan { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; margin-top: 12px; font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+  .plan span { color: var(--muted); display: block; font-size: 0.75rem; }
+  .plan b.up { color: var(--up); } .plan b.down { color: var(--down); }
+  .wait { margin: 12px 0 0; font-size: 0.9rem; }
+  .status { margin-top: 16px; color: var(--muted); font-size: 0.8rem; min-height: 1.2em; word-break: break-word; }
   .status.error { color: var(--down); }
   .refresh {
-    display: none; margin-top: 16px; width: 100%; padding: 12px; border: 0;
-    border-radius: 10px; background: var(--accent); color: var(--accent-text);
-    font: inherit; font-weight: 600; cursor: pointer;
+    display: none; margin-top: 12px; width: 100%; padding: 12px; border: 0; border-radius: 10px;
+    background: var(--accent); color: var(--accent-text); font: inherit; font-weight: 600; cursor: pointer;
   }
   .refresh.show { display: block; }
-  .disclaimer { margin-top: 32px; color: var(--muted); font-size: 0.75rem; }
+  .disclaimer { margin-top: 20px; color: var(--muted); font-size: 0.75rem; }
 </style>
 </head>
 <body>
   <h1 id="greeting">Hi there</h1>
-  <p class="sub">Live prices, updated every 15 seconds.</p>
+  <p class="sub">Live chart and signals, updated every 30 seconds.</p>
 
-  <div class="tabs" role="group" aria-label="Choose a coin">
-    <button class="tab" data-sym="BTC" aria-pressed="true">BTC</button>
-    <button class="tab" data-sym="ETH" aria-pressed="false">ETH</button>
-    <button class="tab" data-sym="SOL" aria-pressed="false">SOL</button>
+  <div class="row" id="coins" role="group" aria-label="Choose a coin">
+    <button class="btn" data-sym="BTC" aria-pressed="true">BTC</button>
+    <button class="btn" data-sym="ETH" aria-pressed="false">ETH</button>
+    <button class="btn" data-sym="SOL" aria-pressed="false">SOL</button>
+  </div>
+  <div class="row" id="tfs" role="group" aria-label="Choose a timeframe">
+    <button class="btn small" data-tf="15m" aria-pressed="false">15m</button>
+    <button class="btn small" data-tf="1h" aria-pressed="false">1h</button>
+    <button class="btn small" data-tf="4h" aria-pressed="true">4h</button>
+    <button class="btn small" data-tf="1d" aria-pressed="false">1d</button>
   </div>
 
   <p class="pair" id="pair">BTC / USD</p>
   <p class="price" id="price">--</p>
-  <p class="change" id="change">&nbsp;</p>
-  <p class="note">Daily change, from the fastest available source.</p>
+  <p class="change" id="change"></p>
+
+  <div id="chart"></div>
+  <p class="legend">
+    <b style="color:#4da3ff">EMA 20</b><b style="color:#f5a524">EMA 50</b><b style="color:#c084fc">EMA 200</b>
+  </p>
+
+  <div class="card" id="signal"></div>
 
   <p class="status" id="status" role="status">Loading...</p>
-  <button class="refresh" id="refreshBtn">Refresh prices</button>
-
-  <p class="disclaimer">For information only. Not financial advice.</p>
+  <button class="refresh" id="refreshBtn">Refresh</button>
+  <p class="disclaimer">For information only. Not financial advice. The signal rules are simple and untested, so never risk money you can't afford to lose.</p>
 
 <script>
-  var tg = window.Telegram && window.Telegram.WebApp;
-  try { if (tg) { tg.ready(); tg.expand(); } } catch (e) {}
-
-  var user = tg && tg.initDataUnsafe && tg.initDataUnsafe.user;
-  document.getElementById("greeting").textContent =
-    user && user.first_name ? "Hi, " + user.first_name : "Hi there";
-
-  var COINS = {
-    BTC: { kraken: "XBTUSD", gecko: "bitcoin", binance: "BTCUSDT" },
-    ETH: { kraken: "ETHUSD", gecko: "ethereum", binance: "ETHUSDT" },
-    SOL: { kraken: "SOLUSD", gecko: "solana", binance: "SOLUSDT" }
-  };
-
-  var els = {
-    pair: document.getElementById("pair"),
-    price: document.getElementById("price"),
-    change: document.getElementById("change"),
-    status: document.getElementById("status")
-  };
-  var current = "BTC";
-  var lastPrice = null;
-  var requestId = 0;
-
-  function timed(url, ms) {
-    var ctrl = new AbortController();
-    var t = setTimeout(function () { ctrl.abort(); }, ms);
-    return fetch(url, { signal: ctrl.signal, cache: "no-store" })
-      .then(function (r) {
-        if (!r.ok) throw new Error("HTTP " + r.status);
-        return r.json();
-      })
-      .finally(function () { clearTimeout(t); });
+function emaArr(values, span) {
+  var a = 2 / (span + 1), out = [values[0]];
+  for (var i = 1; i < values.length; i++) out.push(a * values[i] + (1 - a) * out[i - 1]);
+  return out;
+}
+function wilder(values, period) {
+  var a = 1 / period, out = [values[0]];
+  for (var i = 1; i < values.length; i++) out.push(a * values[i] + (1 - a) * out[i - 1]);
+  return out;
+}
+function rsiArr(closes, period) {
+  var gains = [0], losses = [0];
+  for (var i = 1; i < closes.length; i++) {
+    var d = closes[i] - closes[i - 1];
+    gains.push(d > 0 ? d : 0);
+    losses.push(d < 0 ? -d : 0);
   }
+  var g = wilder(gains, period), l = wilder(losses, period);
+  return g.map(function (x, i) { return l[i] === 0 ? 100 : 100 - 100 / (1 + x / l[i]); });
+}
+function atrArr(c, period) {
+  var tr = c.map(function (k, i) {
+    if (i === 0) return k.high - k.low;
+    var pc = c[i - 1].close;
+    return Math.max(k.high - k.low, Math.abs(k.high - pc), Math.abs(k.low - pc));
+  });
+  return wilder(tr, period);
+}
+function analyze(c) {
+  var closes = c.map(function (k) { return k.close; });
+  var e20 = emaArr(closes, 20), e50 = emaArr(closes, 50), e200 = emaArr(closes, 200);
+  var e26 = emaArr(closes, 26), e12 = emaArr(closes, 12);
+  var macd = e12.map(function (v, i) { return v - e26[i]; });
+  var sig = emaArr(macd, 9);
+  var rsi = rsiArr(closes, 14), atr = atrArr(c, 14);
+  var n = c.length - 1, price = closes[n], score = 0, notes = [];
 
-  function fromKraken(sym) {
-    return timed("https://api.kraken.com/0/public/Ticker?pair=" + COINS[sym].kraken, 6000)
-      .then(function (d) {
-        if (d.error && d.error.length) throw new Error("Kraken: " + d.error[0]);
-        var t = Object.values(d.result)[0];
-        var price = parseFloat(t.c[0]);
-        var open = parseFloat(t.o);
-        return { price: price, pct: (price / open - 1) * 100, source: "Kraken" };
-      });
+  if (price > e200[n]) { score++; notes.push("Price above 200 EMA (long-term uptrend)"); }
+  else { score--; notes.push("Price below 200 EMA (long-term downtrend)"); }
+  if (e50[n] > e200[n]) { score++; notes.push("50 EMA above 200 EMA"); }
+  else { score--; notes.push("50 EMA below 200 EMA"); }
+  if (price > e20[n]) { score++; notes.push("Price above 20 EMA (short-term strength)"); }
+  else { score--; notes.push("Price below 20 EMA (short-term weakness)"); }
+  if (macd[n] > sig[n]) { score++; notes.push("MACD above signal line"); }
+  else { score--; notes.push("MACD below signal line"); }
+  if (rsi[n] > 70) { score--; notes.push("RSI " + Math.round(rsi[n]) + ": overbought"); }
+  else if (rsi[n] < 30) { score++; notes.push("RSI " + Math.round(rsi[n]) + ": oversold"); }
+  else notes.push("RSI " + Math.round(rsi[n]) + ": neutral");
+
+  var bias = score >= 3 ? "BULLISH" : score <= -3 ? "BEARISH" : "NEUTRAL";
+  var plan = null, a = atr[n];
+  if (bias === "BULLISH") {
+    var slL = price - 1.5 * a, rL = price - slL;
+    plan = { side: "LONG", entry: price, sl: slL, tp1: price + 2 * rL, tp2: price + 3 * rL };
+  } else if (bias === "BEARISH") {
+    var slS = price + 1.5 * a, rS = slS - price;
+    plan = { side: "SHORT", entry: price, sl: slS, tp1: price - 2 * rS, tp2: price - 3 * rS };
   }
+  return { price: price, score: score, bias: bias, notes: notes, plan: plan, e20: e20, e50: e50, e200: e200 };
+}
+function fmt(n) {
+  var d = n < 10 ? 4 : 2;
+  return "$" + n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+}
 
-  function fromGecko(sym) {
-    var id = COINS[sym].gecko;
-    return timed("https://api.coingecko.com/api/v3/simple/price?ids=" + id +
-      "&vs_currencies=usd&include_24hr_change=true", 6000)
-      .then(function (d) {
-        return { price: d[id].usd, pct: d[id].usd_24h_change, source: "CoinGecko" };
-      });
-  }
+var tg = window.Telegram && window.Telegram.WebApp;
+try { if (tg) { tg.ready(); tg.expand(); } } catch (e) {}
+var user = tg && tg.initDataUnsafe && tg.initDataUnsafe.user;
+document.getElementById("greeting").textContent = user && user.first_name ? "Hi, " + user.first_name : "Hi there";
 
-  function fromBinance(sym) {
-    return timed("https://data-api.binance.vision/api/v3/ticker/24hr?symbol=" + COINS[sym].binance, 6000)
-      .then(function (d) {
-        return { price: parseFloat(d.lastPrice), pct: parseFloat(d.priceChangePercent), source: "Binance" };
-      });
-  }
+var COINS = {
+  BTC: { kraken: "XBTUSD", binance: "BTCUSDT", gate: "BTC_USDT" },
+  ETH: { kraken: "ETHUSD", binance: "ETHUSDT", gate: "ETH_USDT" },
+  SOL: { kraken: "SOLUSD", binance: "SOLUSDT", gate: "SOL_USDT" }
+};
+var TFS = {
+  "15m": { kraken: 15, std: "15m" },
+  "1h": { kraken: 60, std: "1h" },
+  "4h": { kraken: 240, std: "4h" },
+  "1d": { kraken: 1440, std: "1d" }
+};
 
-  function fromCoinbase(sym) {
-    return timed("https://api.coinbase.com/v2/prices/" + sym + "-USD/spot", 6000)
-      .then(function (d) {
-        return { price: parseFloat(d.data.amount), pct: null, source: "Coinbase" };
-      });
-  }
+var els = {
+  pair: document.getElementById("pair"), price: document.getElementById("price"),
+  change: document.getElementById("change"), status: document.getElementById("status"),
+  signal: document.getElementById("signal")
+};
+var currentSym = "BTC", currentTf = "4h", lastPrice = null, requestId = 0, contextChanged = true;
 
-  function getQuote(sym) {
-    return Promise.any([fromKraken(sym), fromGecko(sym), fromBinance(sym)])
-      .catch(function () { return fromCoinbase(sym); });
-  }
-
-  function fmt(n) {
-    var digits = n < 10 ? 4 : 2;
-    return "$" + n.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
-  }
-
-  function load() {
-    var myId = ++requestId;
-    var sym = current;
-    els.status.className = "status";
-    els.status.textContent = "Updating...";
-
-    getQuote(sym).then(function (q) {
-      if (myId !== requestId) return;
-      els.pair.textContent = sym + " / USD";
-      els.price.textContent = fmt(q.price);
-      els.price.className = "price";
-      if (lastPrice !== null && q.price !== lastPrice) {
-        els.price.classList.add(q.price > lastPrice ? "up" : "down");
-      }
-      lastPrice = q.price;
-
-      if (q.pct !== null && !isNaN(q.pct)) {
-        var sign = q.pct >= 0 ? "+" : "";
-        els.change.textContent = sign + q.pct.toFixed(2) + "% today";
-        els.change.className = "change " + (q.pct >= 0 ? "up" : "down");
-      } else {
-        els.change.innerHTML = "&nbsp;";
-        els.change.className = "change";
-      }
-      els.status.textContent = "Updated " + new Date().toLocaleTimeString() + " via " + q.source;
-    }).catch(function (err) {
-      if (myId !== requestId) return;
-      els.status.className = "status error";
-      els.status.textContent = "Couldn't load prices from any source. Try switching between Wi-Fi and mobile data, then tap Refresh. (" +
-        (err && err.message ? err.message : "network error") + ")";
+function timed(url, ms) {
+  var ctrl = new AbortController();
+  var t = setTimeout(function () { ctrl.abort(); }, ms);
+  return fetch(url, { signal: ctrl.signal, cache: "no-store" })
+    .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+    .finally(function () { clearTimeout(t); });
+}
+function clean(rows) {
+  rows.sort(function (a, b) { return a.time - b.time; });
+  var out = [];
+  rows.forEach(function (r) {
+    if (out.length && out[out.length - 1].time === r.time) out[out.length - 1] = r;
+    else out.push(r);
+  });
+  return out;
+}
+function fromKraken(sym, tf) {
+  return timed("https://api.kraken.com/0/public/OHLC?pair=" + COINS[sym].kraken + "&interval=" + TFS[tf].kraken, 7000)
+    .then(function (d) {
+      if (d.error && d.error.length) throw new Error("Kraken: " + d.error[0]);
+      var key = Object.keys(d.result).filter(function (k) { return k !== "last"; })[0];
+      return { source: "Kraken", candles: clean(d.result[key].map(function (r) {
+        return { time: r[0], open: +r[1], high: +r[2], low: +r[3], close: +r[4] };
+      })) };
     });
-  }
+}
+function fromBinance(sym, tf) {
+  var q = "/api/v3/klines?symbol=" + COINS[sym].binance + "&interval=" + TFS[tf].std + "&limit=500";
+  return Promise.any(["https://data-api.binance.vision", "https://api.binance.com"].map(function (h) {
+    return timed(h + q, 7000);
+  })).then(function (d) {
+    return { source: "Binance", candles: clean(d.map(function (r) {
+      return { time: Math.floor(r[0] / 1000), open: +r[1], high: +r[2], low: +r[3], close: +r[4] };
+    })) };
+  });
+}
+function fromGate(sym, tf) {
+  return timed("https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=" + COINS[sym].gate +
+    "&interval=" + TFS[tf].std + "&limit=500", 7000)
+    .then(function (d) {
+      return { source: "Gate.io", candles: clean(d.map(function (r) {
+        return { time: +r[0], open: +r[5], high: +r[3], low: +r[4], close: +r[2] };
+      })) };
+    });
+}
+function getCandles(sym, tf) {
+  return Promise.any([fromKraken(sym, tf), fromBinance(sym, tf), fromGate(sym, tf)]);
+}
 
-  document.querySelectorAll(".tab").forEach(function (btn) {
+/* ---------- chart ---------- */
+function cssVar(name, fallback) {
+  var v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return v || fallback;
+}
+function alpha(c, a) { return /^#[0-9a-f]{6}$/i.test(c) ? c + a : c; }
+
+var chartEl = document.getElementById("chart");
+var chart = LightweightCharts.createChart(chartEl, {
+  width: chartEl.clientWidth, height: 320,
+  layout: { background: { type: "solid", color: "transparent" }, textColor: "#8b95a3" },
+  grid: { vertLines: { color: "rgba(128,128,128,0.12)" }, horzLines: { color: "rgba(128,128,128,0.12)" } },
+  rightPriceScale: { borderVisible: false },
+  timeScale: { timeVisible: true, borderVisible: false, rightOffset: 4 },
+  crosshair: { mode: 0 }
+});
+var candleSeries = chart.addCandlestickSeries({
+  upColor: "#2fbf71", downColor: "#ec5b5b", borderVisible: false,
+  wickUpColor: "#2fbf71", wickDownColor: "#ec5b5b"
+});
+var s20 = chart.addLineSeries({ color: "#4da3ff", lineWidth: 1, priceLineVisible: false, lastValueVisible: false });
+var s50 = chart.addLineSeries({ color: "#f5a524", lineWidth: 1, priceLineVisible: false, lastValueVisible: false });
+var s200 = chart.addLineSeries({ color: "#c084fc", lineWidth: 2, priceLineVisible: false, lastValueVisible: false });
+var planLines = [];
+
+function applyTheme() {
+  var muted = cssVar("--muted", "#8b95a3");
+  chart.applyOptions({
+    layout: { background: { type: "solid", color: "transparent" }, textColor: muted },
+    grid: { vertLines: { color: alpha(muted, "22") }, horzLines: { color: alpha(muted, "22") } }
+  });
+}
+applyTheme();
+try { if (tg && tg.onEvent) tg.onEvent("themeChanged", applyTheme); } catch (e) {}
+if (window.ResizeObserver) {
+  new ResizeObserver(function () { chart.applyOptions({ width: chartEl.clientWidth }); }).observe(chartEl);
+}
+
+function drawPlan(plan) {
+  planLines.forEach(function (l) { candleSeries.removePriceLine(l); });
+  planLines = [];
+  if (!plan) return;
+  var defs = [
+    ["Entry", plan.entry, "#8b95a3"],
+    ["Stop", plan.sl, "#ec5b5b"],
+    ["TP1", plan.tp1, "#2fbf71"],
+    ["TP2", plan.tp2, "#2fbf71"]
+  ];
+  defs.forEach(function (d) {
+    planLines.push(candleSeries.createPriceLine({
+      price: d[1], color: d[2], lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: d[0]
+    }));
+  });
+}
+
+function renderSignal(a) {
+  var cls = a.bias === "BULLISH" ? "up" : a.bias === "BEARISH" ? "down" : "";
+  var html = '<p class="bias ' + cls + '">' + a.bias + '<small>score ' + a.score + '/5</small></p><ul class="notes">';
+  a.notes.forEach(function (n) { html += "<li>" + n + "</li>"; });
+  html += "</ul>";
+  if (a.plan) {
+    var p = a.plan, c2 = p.side === "LONG" ? "up" : "down";
+    html += '<div class="plan">' +
+      '<div><span>Idea</span><b class="' + c2 + '">' + p.side + '</b></div>' +
+      '<div><span>Entry</span><b>' + fmt(p.entry) + '</b></div>' +
+      '<div><span>Stop</span><b class="down">' + fmt(p.sl) + '</b></div>' +
+      '<div><span>TP1 (2R)</span><b class="up">' + fmt(p.tp1) + '</b></div>' +
+      '<div><span>TP2 (3R)</span><b class="up">' + fmt(p.tp2) + '</b></div>' +
+      '</div>';
+  } else {
+    html += '<p class="wait">No clear setup. Waiting is a position.</p>';
+  }
+  els.signal.innerHTML = html;
+}
+
+function load() {
+  var myId = ++requestId, sym = currentSym, tf = currentTf;
+  els.status.className = "status";
+  els.status.textContent = "Updating...";
+
+  getCandles(sym, tf).then(function (res) {
+    if (myId !== requestId) return;
+    var c = res.candles;
+    if (c.length < 60) throw new Error("Not enough candle data");
+    var a = analyze(c);
+
+    var shown = c.slice(-220);
+    var off = c.length - shown.length;
+    candleSeries.setData(shown);
+    function line(arr) {
+      return shown.map(function (k, i) { return { time: k.time, value: arr[i + off] }; });
+    }
+    s20.setData(line(a.e20));
+    s50.setData(line(a.e50));
+    s200.setData(line(a.e200));
+    drawPlan(a.plan);
+    if (contextChanged) {
+      var n = shown.length;
+      chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 90), to: n + 4 });
+      contextChanged = false;
+    }
+
+    els.pair.textContent = sym + " / USD, " + tf;
+    els.price.textContent = fmt(a.price);
+    els.price.className = "price";
+    if (lastPrice !== null && a.price !== lastPrice) els.price.classList.add(a.price > lastPrice ? "up" : "down");
+    lastPrice = a.price;
+
+    var lastT = c[c.length - 1].time, ref = c[0];
+    for (var i = c.length - 1; i >= 0; i--) { if (c[i].time <= lastT - 86400) { ref = c[i]; break; } }
+    var pct = (a.price / ref.close - 1) * 100;
+    els.change.textContent = (pct >= 0 ? "+" : "") + pct.toFixed(2) + "% over 24h";
+    els.change.className = "change " + (pct >= 0 ? "up" : "down");
+
+    renderSignal(a);
+    els.status.textContent = "Updated " + new Date().toLocaleTimeString() + " via " + res.source;
+  }).catch(function (err) {
+    if (myId !== requestId) return;
+    els.status.className = "status error";
+    var msg = err && err.errors ? "all sources failed" : (err && err.message ? err.message : "network error");
+    els.status.textContent = "Couldn't load chart data (" + msg + "). Try switching between Wi-Fi and mobile data, then tap Refresh.";
+  });
+}
+
+function bindGroup(id, attr, setter) {
+  var group = document.getElementById(id);
+  group.querySelectorAll(".btn").forEach(function (btn) {
     btn.addEventListener("click", function () {
-      current = btn.dataset.sym;
-      lastPrice = null;
-      document.querySelectorAll(".tab").forEach(function (b) {
-        b.setAttribute("aria-pressed", String(b === btn));
-      });
-      els.price.textContent = "--";
-      els.change.innerHTML = "&nbsp;";
+      setter(btn.dataset[attr]);
+      group.querySelectorAll(".btn").forEach(function (b) { b.setAttribute("aria-pressed", String(b === btn)); });
+      contextChanged = true; lastPrice = null;
+      els.price.textContent = "--"; els.change.textContent = "";
       load();
     });
   });
+}
+bindGroup("coins", "sym", function (v) { currentSym = v; });
+bindGroup("tfs", "tf", function (v) { currentTf = v; });
 
-  var refreshBtn = document.getElementById("refreshBtn");
-  refreshBtn.addEventListener("click", load);
+var refreshBtn = document.getElementById("refreshBtn");
+refreshBtn.addEventListener("click", load);
+if (tg && tg.MainButton && tg.initData) {
+  tg.MainButton.setText("Refresh");
+  tg.MainButton.show();
+  tg.MainButton.onClick(load);
+} else {
+  refreshBtn.classList.add("show");
+}
 
-  if (tg && tg.MainButton && tg.initData) {
-    tg.MainButton.setText("Refresh prices");
-    tg.MainButton.show();
-    tg.MainButton.onClick(load);
-  } else {
-    refreshBtn.classList.add("show");
-  }
-
-  load();
-  setInterval(load, 15000);
+load();
+setInterval(load, 30000);
 </script>
 </body>
 </html>
