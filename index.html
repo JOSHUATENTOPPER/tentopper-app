@@ -1678,3 +1678,23 @@ function priceAtSec(s, t) {
 document.getElementById("buildTag").textContent =
   "build 10" + (document.getElementById("qChart") ? ", game ok" : ", game not running");
 </script>
+<div id="diag" style="position:fixed;top:16px;right:6px;left:6px;text-align:right;font-size:10px;color:#f5a524;z-index:20;pointer-events:none">checking...</div>
+<script>
+(function () {
+  var out = document.getElementById("diag");
+  fetch(location.pathname + "?nocache=" + Date.now(), { cache: "no-store" })
+    .then(function (r) { return r.text(); })
+    .then(function (t) {
+      var re = /<script>([\s\S]*?)<\/script>/g, m, i = 0, errs = [];
+      while ((m = re.exec(t))) {
+        i++;
+        try { new Function(m[1]); } catch (e) { errs.push("block " + i + " of " + "?: " + e.message); }
+      }
+      var total = i;
+      out.textContent = "scripts: " + total + (errs.length ? ", ERRORS: " + errs.join(" | ").replace(/of \?/g, "of " + total) : ", no syntax errors") +
+        ", hasNewGame: " + (t.indexOf("DURS = [15, 30, 60, 300]") >= 0) +
+        ", game running: " + !!document.getElementById("qChart");
+    })
+    .catch(function (e) { out.textContent = "check failed: " + e.message; });
+})();
+</script>
