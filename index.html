@@ -1727,3 +1727,35 @@ function inspect(blk) {
     .catch(function (e) { out.textContent = "check failed: " + e.message; });
 })();
 </script>
+<div id="diag3" style="position:fixed;top:104px;right:6px;left:6px;text-align:right;font-size:10px;color:#2fbf71;z-index:20;pointer-events:none">checking game block...</div>
+<script>
+(function () {
+  function inspect(blk) {
+    var lines = blk.split("\n"), depth = 0, prev = "start", fault = "", c = { o: 0, c: 0, po: 0, pc: 0, so: 0, sc: 0 };
+    for (var i = 0; i < lines.length; i++) {
+      var L = lines[i], isFn = /^ {0,2}function /.test(L);
+      if (isFn && depth !== 1 && !fault) fault = "line " + (i + 1) + " starts at depth " + depth + ", so a closing bracket is missing inside: " + prev;
+      if (isFn) prev = L.trim().slice(0, 32);
+      for (var k = 0; k < L.length; k++) {
+        var ch = L[k];
+        if (ch === "{") { depth++; c.o++; } else if (ch === "}") { depth--; c.c++; }
+        else if (ch === "(") c.po++; else if (ch === ")") c.pc++;
+        else if (ch === "[") c.so++; else if (ch === "]") c.sc++;
+      }
+    }
+    return "game block: lines " + lines.length + " (expect 319), braces " + c.o + "/" + c.c + " (152/152), parens " + c.po + "/" + c.pc + " (428/428), brackets " + c.so + "/" + c.sc + " (32/32). " + (fault || "No misplaced function found.");
+  }
+  var out = document.getElementById("diag3"), mark = "DURS = [15, 30, " + "60, 300]";
+  fetch(location.pathname + "?nocache=" + Date.now(), { cache: "no-store" })
+    .then(function (r) { return r.text(); })
+    .then(function (t) {
+      var re = /<script>([\s\S]*?)<\/script>/g, m, blk = null, n = 0;
+      while ((m = re.exec(t))) {
+        n++;
+        if (m[1].indexOf(mark) >= 0 && m[1].indexOf("function inspect") < 0 && m[1].indexOf("hasNew" + "Game") < 0) blk = m[1];
+      }
+      out.textContent = blk ? inspect(blk) : "new game block not found among " + n + " scripts";
+    })
+    .catch(function (e) { out.textContent = "check failed: " + e.message; });
+})();
+</script>
