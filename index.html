@@ -1353,3 +1353,322 @@ function priceAtSec(s, t) {
     });
     line = qChart.addLineSeries({ color: "#4da3ff", lineWidth: 2, priceLineVisible: true, lastValueVisible: true });
     if (window.ResizeObserver) new ResizeObserver(function () { qChart.appl
+<script>
+(function () {
+  function $(id) { return document.getElementById(id); }
+  function load(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }
+  function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  var COINS = ["BTC", "ETH", "SOL", "BNB", "XRP", "DOGE", "ADA", "AVAX"];
+  var DURS = [15, 30, 60, 300], DL = { 15: "15s", 30: "30s", 60: "1 min", 300: "5 min" };
+  var PAYOUT = 1.9, MAXSTAKE = 1000, MINSTAKE = 10, MAXOPEN = 5, START = 500000;
+function outcome(b, p) {
+  if (p === b.entry) return "push";
+  return ((p > b.entry) === (b.dir > 0)) ? "won" : "lost";
+}
+function applyResult(st, b, res, p) {
+  b.status = res; b.settle = p;
+  if (res === "won") { st.bal += Math.round(b.stake * PAYOUT); st.won++; st.streak++; if (st.streak > st.best) st.best = st.streak; }
+  else if (res === "lost") { st.lost++; st.streak = 0; }
+  else st.bal += b.stake;
+}
+function fillSeries(s, t, px) {
+  var last = s[s.length - 1];
+  if (!last) s.push({ time: t, value: px });
+  else if (last.time === t) last.value = px;
+  else if (t > last.time) for (var k = last.time + 1; k <= t; k++) s.push({ time: k, value: k === t ? px : last.value });
+  if (s.length > 900) s.splice(0, s.length - 900);
+}
+function priceAtSec(s, t) {
+  for (var i = s.length - 1; i >= 0; i--) { if (s[i].time === t) return s[i].value; if (s[i].time < t) return null; }
+  return null;
+}
+  var bar = document.querySelector(".tabbar"), pTools = $("p-tools");
+  if (!bar || !pTools) return;
+
+  /* replace the earlier Play tab, keeping the balance */
+  var oldPanel = $("p-play"); if (oldPanel) oldPanel.remove();
+  bar.querySelectorAll("button").forEach(function (b) { if (b.dataset.p === "p-play") b.remove(); });
+
+  var st = load("tt_game2"), welcome = false;
+  if (!st || typeof st.bal !== "number") {
+    var o = load("tt_game");
+    if (o && typeof o.bal === "number") {
+      var refund = (o.bets || []).filter(function (b) { return b.status === "open"; }).reduce(function (s, b) { return s + b.stake; }, 0);
+      st = { bal: o.bal + refund, bets: (o.bets || []).filter(function (b) { return b.status !== "open"; }), won: o.won || 0, lost: o.lost || 0, streak: o.streak || 0, best: o.best || 0 };
+    } else { st = { bal: START, bets: [], won: 0, lost: 0, streak: 0, best: 0 }; welcome = true; }
+    save("tt_game2", st);
+  }
+  var coin = "BTC", dur = 15, livePx = null, lastTickAt = 0, series = [], ws = null, started = false;
+  var banner = null;
+
+  var css = document.createElement("style");
+  css.textContent =
+    ".g-bal{font-size:2rem;font-weight:700;line-height:1.1}.g-bal small{font-size:.9rem;color:var(--muted);font-weight:600;margin-left:6px}" +
+    ".chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}.chips .btn{flex:0 0 auto;padding:7px 14px}" +
+    ".g-dir{display:flex;gap:10px;margin-top:12px}.g-dir .btn{padding:14px 0;font-size:1rem;color:#fff}" +
+    ".g-up{background:var(--up)!important}.g-down{background:var(--down)!important}" +
+    ".g-live{font-size:1.1rem;font-weight:700;margin:0 0 8px;font-variant-numeric:tabular-nums}" +
+    ".q-top{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px}" +
+    ".q-timer{font-size:1.7rem;font-weight:700;font-variant-numeric:tabular-nums}.q-state{font-weight:700;font-size:.95rem}" +
+    ".q-wrap{position:relative}#qChart{height:300px;border-radius:12px;overflow:hidden}" +
+    ".q-banner{display:none;position:absolute;left:12px;right:12px;top:50%;transform:translateY(-50%);text-align:center;padding:14px;border-radius:12px;font-size:1.3rem;font-weight:700;color:#fff}" +
+    ".g-row{display:flex;justify-content:space-between;gap:8px;padding:9px 0;border-bottom:1px solid rgba(128,128,128,.15);font-size:.88rem;font-variant-numeric:tabular-nums}" +
+    ".g-row small{display:block;color:var(--muted);font-size:.74rem}.up{color:var(--up)}.down{color:var(--down)}";
+  document.head.appendChild(css);
+
+  var pPlay = document.createElement("div");
+  pPlay.className = "panel"; pPlay.id = "p-play";
+  pTools.parentNode.insertBefore(pPlay, pTools);
+  pPlay.innerHTML =
+    '<div class="card tool" style="margin-top:0"><p class="hint" style="margin:0">Your balance</p>' +
+    '<div class="g-bal"><span id="gBal"></span><small>$TOP</small></div>' +
+    '<p class="hint" id="gStats" style="margin:6px 0 0"></p><p class="hint up" id="gWelcome" style="margin:6px 0 0"></p></div>' +
+    '<div class="card tool"><div class="chips" id="gCoins"></div><p class="g-live" id="gLive">...</p>' +
+    '<div class="q-top"><span class="q-timer" id="qTimer">--</span><span class="q-state" id="qState">Pick Up or Down</span></div>' +
+    '<div class="q-wrap"><div id="qChart"></div><div class="q-banner" id="qBanner"></div></div></div>' +
+    '<div class="card tool"><h2>Place a prediction</h2><p class="hint" style="margin-bottom:6px">Round length</p><div class="chips" id="gDurs"></div>' +
+    '<label>Stake ($TOP, max 1,000)<input id="gStake" inputmode="numeric" value="100"></label>' +
+    '<div class="chips" id="gQuick"></div><p class="hint" id="gPot"></p>' +
+    '<div class="g-dir"><button class="btn g-up" id="gUp">Up</button><button class="btn g-down" id="gDown">Down</button></div>' +
+    '<p class="hint" id="gMsg" style="margin:10px 0 0"></p></div>' +
+    '<div class="card tool"><h2>Open predictions</h2><div id="gOpen"></div></div>' +
+    '<div class="card tool"><h2>History</h2><div id="gHist"></div>' +
+    '<p class="hint" style="margin-top:10px">A practice game. $TOP here is a virtual score with no cash value, saved on this device only.</p></div>';
+
+  var btn = document.createElement("button");
+  btn.dataset.p = "p-play";
+  btn.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.6 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/></svg><span>Play</span>';
+  bar.insertBefore(btn, bar.children[3] || null);
+  btn.addEventListener("click", function () {
+    document.querySelectorAll(".panel").forEach(function (p) { p.classList.toggle("on", p === pPlay); });
+    bar.querySelectorAll("button").forEach(function (b) {
+      if (b === btn) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+    });
+    window.scrollTo(0, 0);
+    ensureChart(); if (!started) { started = true; connect(); }
+    render();
+  });
+  bar.querySelectorAll("button").forEach(function (b) {
+    if (b !== btn) b.addEventListener("click", function () { pPlay.classList.remove("on"); });
+  });
+  function on() { return pPlay.classList.contains("on"); }
+
+  function chips(id, items, label, isOn, onPick) {
+    var box = $(id); box.textContent = "";
+    items.forEach(function (v) {
+      var b = document.createElement("button");
+      b.className = "btn small"; b.textContent = label(v);
+      b.setAttribute("aria-pressed", String(isOn(v)));
+      b.addEventListener("click", function () { onPick(v); });
+      box.appendChild(b);
+    });
+  }
+  function drawChips() {
+    chips("gCoins", COINS, function (v) { return v; }, function (v) { return v === coin; }, function (v) { switchCoin(v); });
+    chips("gDurs", DURS, function (v) { return DL[v]; }, function (v) { return v === dur; }, function (v) { dur = v; drawChips(); });
+    chips("gQuick", [100, 500, 1000], function (v) { return String(v); }, function () { return false; }, function (v) { $("gStake").value = v; pot(); });
+  }
+  function num(x) { return Math.round(x).toLocaleString("en-US"); }
+  function pot() {
+    var s = parseInt($("gStake").value, 10);
+    $("gPot").textContent = s >= MINSTAKE ? "Win: +" + num(s * (PAYOUT - 1)) + " $TOP. Lose: -" + num(s) + " $TOP. A tie refunds your stake." : "";
+  }
+  $("gStake").addEventListener("input", pot);
+
+  /* ---------- live prices: websocket, with polling as backup ---------- */
+  var BN = ["https://data-api.binance.vision", "https://api.binance.com"];
+  function priceNow(sym) {
+    var a = BN.map(function (h) {
+      return timed(h + "/api/v3/ticker/price?symbol=" + sym + "USDT", 6000).then(function (d) {
+        if (!d.price) throw new Error("none"); return +d.price;
+      });
+    });
+    a.push(timed("https://api.gateio.ws/api/v4/spot/tickers?currency_pair=" + sym + "_USDT", 6000).then(function (d) {
+      var t = Array.isArray(d) ? d[0] : d; if (!t || !t.last) throw new Error("none"); return +t.last;
+    }));
+    return Promise.any(a);
+  }
+  function priceAtMs(sym, ms) {
+    var a = BN.map(function (h) {
+      return timed(h + "/api/v3/klines?symbol=" + sym + "USDT&interval=1s&startTime=" + ms + "&limit=1", 6000).then(function (d) {
+        if (!d.length) throw new Error("none"); return +d[0][1];
+      });
+    });
+    var f = Math.floor(ms / 10000) * 10;
+    a.push(timed("https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=" + sym + "_USDT&interval=10s&from=" + f + "&to=" + (f + 10), 6000).then(function (d) {
+      if (!d.length) throw new Error("none"); return +d[0][5];
+    }));
+    return Promise.any(a);
+  }
+  function pushTick(p) { if (p > 0) { livePx = p; lastTickAt = Date.now(); } }
+  function connect() {
+    if (ws) { try { ws.onmessage = ws.onclose = ws.onerror = null; ws.close(); } catch (e) {} ws = null; }
+    try {
+      var mine = new WebSocket("wss://data-stream.binance.vision/ws/" + coin.toLowerCase() + "usdt@aggTrade");
+      ws = mine;
+      mine.onmessage = function (m) { if (mine !== ws) return; try { var d = JSON.parse(m.data); if (d.p) pushTick(+d.p); } catch (e) {} };
+    } catch (e) {}
+  }
+  function switchCoin(c) {
+    coin = c; livePx = null; series = []; drawn = false; lastDrawn = 0;
+    if (line) line.setData([]);
+    drawChips(); if (started) connect(); poll();
+  }
+  function hasOpen() { return st.bets.some(function (b) { return b.status === "open"; }); }
+  var polling = false;
+  function poll() {
+    if (polling || Date.now() - lastTickAt < 2500) return;
+    polling = true; var c = coin;
+    priceNow(c).then(function (p) { if (c === coin) pushTick(p); }).catch(function () {}).then(function () { polling = false; });
+  }
+  setInterval(function () { if (on() || hasOpen()) poll(); }, 1000);
+
+  /* ---------- live chart ---------- */
+  var qChart = null, line = null, entryLine = null, shownId = null, drawn = false, lastDrawn = 0, lineColor = "";
+  function ensureChart() {
+    if (qChart) return;
+    var el = $("qChart"), muted = getComputedStyle(document.documentElement).getPropertyValue("--muted").trim() || "#8b95a3";
+    qChart = LightweightCharts.createChart(el, {
+      width: el.clientWidth || 300, height: 300,
+      layout: { background: { type: "solid", color: "transparent" }, textColor: muted },
+      grid: { vertLines: { visible: false }, horzLines: { color: "rgba(128,128,128,0.12)" } },
+      rightPriceScale: { borderVisible: false },
+      timeScale: { borderVisible: false, timeVisible: true, secondsVisible: true, rightOffset: 5 },
+      handleScroll: false, handleScale: false, crosshair: { mode: 0 }
+    });
+    line = qChart.addLineSeries({ color: "#4da3ff", lineWidth: 2, priceLineVisible: true, lastValueVisible: true });
+    if (window.ResizeObserver) new ResizeObserver(function () { qChart.applyOptions({ width: el.clientWidth }); }).observe(el);
+  }
+  function activeBet() {
+    var a = st.bets.filter(function (b) { return b.status === "open" && b.coin === coin; });
+    a.sort(function (x, y) { return x.exp - y.exp; });
+    return a[0] || null;
+  }
+  function draw() {
+    if (!qChart || !on() || livePx === null) return;
+    var now = Date.now();
+    fillSeries(series, Math.floor(now / 1000), livePx);
+    if (!drawn) { line.setData(series); drawn = true; lastDrawn = series[series.length - 1].time; }
+    else {
+      for (var i = series.length - 1; i >= 0 && series[i].time >= lastDrawn; i--) {}
+      for (var k = i + 1; k < series.length; k++) line.update(series[k]);
+      lastDrawn = series[series.length - 1].time;
+    }
+    var b = activeBet(), n = series.length, from, to, col = "#4da3ff";
+    if (b) {
+      var winning = livePx !== b.entry && ((livePx > b.entry) === (b.dir > 0));
+      col = livePx === b.entry ? "#8b95a3" : winning ? "#2fbf71" : "#ec5b5b";
+      var elapsed = Math.max(0, Math.floor(now / 1000) - Math.floor(b.t / 1000)), left = Math.max(0, Math.ceil((b.exp - now) / 1000));
+      from = Math.max(0, n - 1 - elapsed - 10); to = n - 1 + left + 2;
+      if (shownId !== b.id) {
+        if (entryLine) line.removePriceLine(entryLine);
+        entryLine = line.createPriceLine({ price: b.entry, color: "#f5a524", lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: "Entry" });
+        line.setMarkers([{ time: Math.floor(b.t / 1000), position: b.dir > 0 ? "belowBar" : "aboveBar", color: b.dir > 0 ? "#2fbf71" : "#ec5b5b", shape: b.dir > 0 ? "arrowUp" : "arrowDown", text: b.dir > 0 ? "UP" : "DOWN" }]);
+        shownId = b.id;
+      }
+      $("qTimer").textContent = mmss(b.exp - now);
+      var s = $("qState");
+      s.textContent = livePx === b.entry ? "Even" : winning ? "Winning +" + num(b.stake * (PAYOUT - 1)) + " $TOP" : "Losing -" + num(b.stake) + " $TOP";
+      s.className = "q-state " + (livePx === b.entry ? "" : winning ? "up" : "down");
+    } else {
+      from = Math.max(0, n - 60); to = n + 4;
+      if (shownId !== null) { if (entryLine) line.removePriceLine(entryLine); entryLine = null; line.setMarkers([]); shownId = null; }
+      $("qTimer").textContent = "--"; $("qState").textContent = "Pick Up or Down"; $("qState").className = "q-state";
+    }
+    if (col !== lineColor) { line.applyOptions({ color: col }); lineColor = col; }
+    qChart.timeScale().setVisibleLogicalRange({ from: from, to: to });
+    $("gLive").textContent = coin + " now: " + fmt(livePx);
+    var bn = $("qBanner");
+    if (banner && Date.now() < banner.until) { bn.style.display = "block"; bn.textContent = banner.text; bn.style.background = banner.bg; }
+    else bn.style.display = "none";
+  }
+
+  /* ---------- game ---------- */
+  function msg(t, bad) { var m = $("gMsg"); m.textContent = t; m.className = "hint" + (bad ? " down" : ""); }
+  function buzz(kind) { try { Telegram.WebApp.HapticFeedback.notificationOccurred(kind); } catch (e) {} }
+  function place(d) {
+    var stake = parseInt($("gStake").value, 10);
+    var open = st.bets.filter(function (b) { return b.status === "open"; }).length;
+    if (!(stake >= MINSTAKE)) return msg("Minimum stake is " + MINSTAKE + " $TOP.", true);
+    if (stake > MAXSTAKE) return msg("Maximum stake per prediction is " + num(MAXSTAKE) + " $TOP.", true);
+    if (stake > st.bal) return msg("Not enough $TOP.", true);
+    if (open >= MAXOPEN) return msg("You can have " + MAXOPEN + " open predictions at once.", true);
+    if (!livePx || Date.now() - lastTickAt > 5000) return msg("Waiting for a live price. Try again in a moment.", true);
+    var now = Date.now(), exp = (Math.floor(now / 1000) + dur) * 1000;
+    st.bal -= stake;
+    st.bets.push({ id: now, t: now, coin: coin, dir: d, stake: stake, entry: livePx, exp: exp, dur: dur, status: "open" });
+    st.bets = st.bets.slice(-60);
+    save("tt_game2", st);
+    banner = null;
+    msg("Locked in: " + coin + " " + (d > 0 ? "UP" : "DOWN") + " from " + fmt(livePx) + ".");
+    render();
+  }
+  $("gUp").addEventListener("click", function () { place(1); });
+  $("gDown").addEventListener("click", function () { place(-1); });
+
+  function finish(b, p) {
+    if (b.status !== "open") return;
+    var res = outcome(b, p);
+    applyResult(st, b, res, p); save("tt_game2", st);
+    if (b.coin === coin && on()) {
+      banner = {
+        until: Date.now() + 7000,
+        text: res === "won" ? "You won +" + num(b.stake * (PAYOUT - 1)) + " $TOP" : res === "lost" ? "You lost -" + num(b.stake) + " $TOP" : "Tie. Stake refunded",
+        bg: res === "won" ? "#2fbf71" : res === "lost" ? "#ec5b5b" : "#6b7480"
+      };
+    }
+    buzz(res === "won" ? "success" : res === "lost" ? "error" : "warning");
+    render();
+  }
+  var busy = {};
+  function settleDue() {
+    var now = Date.now();
+    st.bets.forEach(function (b) {
+      if (b.status !== "open" || now < b.exp + 300) return;
+      var p = b.coin === coin ? priceAtSec(series, b.exp / 1000) : null;
+      if (p !== null) return finish(b, p);
+      if (now < b.exp + 3000 || busy[b.id]) return;
+      busy[b.id] = true;
+      priceAtMs(b.coin, b.exp).then(function (px) { finish(b, px); }).catch(function () {}).then(function () { busy[b.id] = false; });
+    });
+  }
+  function mmss(ms) {
+    var s = Math.max(0, Math.ceil(ms / 1000)), m = Math.floor(s / 60);
+    return m + ":" + ("0" + (s % 60)).slice(-2);
+  }
+  function row(b) {
+    var r = document.createElement("div"); r.className = "g-row";
+    var l = document.createElement("div"), x = document.createElement("div");
+    l.textContent = b.coin + " " + (b.dir > 0 ? "UP" : "DOWN") + ", " + num(b.stake) + " $TOP";
+    var sm = document.createElement("small");
+    sm.textContent = (DL[b.dur] || "") + ", entry " + fmt(b.entry) + (b.settle ? ", settled " + fmt(b.settle) : "");
+    l.appendChild(sm);
+    if (b.status === "open") x.textContent = mmss(b.exp - Date.now());
+    else {
+      x.className = b.status === "won" ? "up" : b.status === "lost" ? "down" : "";
+      x.textContent = b.status === "won" ? "+" + num(b.stake * (PAYOUT - 1)) : b.status === "lost" ? "-" + num(b.stake) : "Refund";
+    }
+    r.appendChild(l); r.appendChild(x);
+    return r;
+  }
+  function render() {
+    $("gBal").textContent = num(st.bal);
+    var tot = st.won + st.lost;
+    $("gStats").textContent = tot ? "Wins " + st.won + ", losses " + st.lost + " (" + Math.round(st.won / tot * 100) + "%), streak " + st.streak + ", best streak " + st.best : "Make your first prediction.";
+    $("gWelcome").textContent = welcome ? "Welcome! " + num(START) + " $TOP added to your balance." : "";
+    var o = $("gOpen"), h = $("gHist"); o.textContent = ""; h.textContent = "";
+    var open = st.bets.filter(function (b) { return b.status === "open"; });
+    var done = st.bets.filter(function (b) { return b.status !== "open"; }).reverse().slice(0, 15);
+    open.forEach(function (b) { o.appendChild(row(b)); });
+    done.forEach(function (b) { h.appendChild(row(b)); });
+    if (!open.length) o.innerHTML = '<p class="hint">No open predictions.</p>';
+    if (!done.length) h.innerHTML = '<p class="hint">Settled predictions appear here.</p>';
+  }
+  drawChips(); pot(); render();
+  var sec = 0;
+  setInterval(function () {
+    settleDue(); draw();
+    if (++sec % 4 === 0 && on()) render();
+  }, 250);
+})();
+</script>
