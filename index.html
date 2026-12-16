@@ -73,6 +73,10 @@
 </style>
 </head>
 <body>
+  <div class="brand" aria-label="Tentopper World">
+    <span class="brand-name">TENTOPPER</span>
+    <span class="brand-tagline">world</span>
+  </div>
   <h1 id="greeting">Hi there</h1>
   <p class="sub">Live chart and signals, updated every 30 seconds.</p>
 
@@ -1709,14 +1713,35 @@ function priceAtSec(s, t) {
     font-weight: 750;
     letter-spacing: -.045em;
   }
-  #greeting::before {
-    content: "TENTOPPER  /  MARKET DESK";
-    display: block;
-    margin-bottom: 10px;
-    color: var(--accent);
-    font-size: .67rem;
-    font-weight: 800;
-    letter-spacing: .14em;
+  .brand {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: flex-start;
+    margin: 0 0 17px;
+    line-height: 1;
+    transform: perspective(360px) rotateX(7deg);
+    transform-origin: left center;
+  }
+  .brand-name {
+    color: #0c8b7c;
+    font-size: clamp(1.7rem, 8vw, 2.35rem);
+    font-weight: 950;
+    letter-spacing: .055em;
+    text-shadow:
+      0 1px 0 #087669,
+      0 2px 0 #076b61,
+      0 3px 0 #075d56,
+      0 4px 0 #064f49,
+      0 6px 12px rgba(13,86,79,.24);
+  }
+  .brand-tagline {
+    align-self: flex-end;
+    margin-top: 8px;
+    color: #718b88;
+    font-size: .69rem;
+    font-weight: 650;
+    letter-spacing: .38em;
+    text-transform: lowercase;
   }
   .sub { margin-bottom: 22px; color: var(--muted); font-size: .88rem; }
   .row { gap: 7px; margin-bottom: 10px; }
