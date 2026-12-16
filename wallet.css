@@ -1,7 +1,36 @@
-.w-head { margin: 0 0 16px; }
-.w-head h2 { margin: 2px 0 4px; font-size: 1.65rem; letter-spacing: -.05em; }
-.w-kicker { margin: 0 0 5px; color: var(--accent); font-size: .64rem; font-weight: 850; letter-spacing: .14em; }
-.w-copy { margin: 0; color: var(--muted); font-size: .83rem; }
+.w-head {
+  --w-head-ink: #087f75;
+  margin: 0 0 16px;
+  color: var(--w-head-ink);
+  font-family: "Bodoni 72", Didot, "Baskerville", "Palatino Linotype", Georgia, serif;
+}
+.w-head h2 {
+  margin: 2px 0 9px;
+  color: var(--w-head-ink);
+  font-size: clamp(2rem, 8vw, 2.35rem);
+  font-weight: 800;
+  letter-spacing: -.045em;
+  line-height: 1.08;
+  text-shadow: 0 1px 0 #d2eee9, 0 2px 0 #a9ddd5, 0 4px 8px rgba(5, 91, 81, .17);
+}
+.w-kicker {
+  margin: 0 0 5px;
+  color: var(--w-head-ink, var(--accent));
+  font-size: .64rem;
+  font-weight: 850;
+  letter-spacing: .14em;
+}
+.w-copy {
+  margin: 0;
+  padding: 13px 15px;
+  border: 1px solid rgba(8, 127, 117, .08);
+  border-radius: 15px;
+  background: linear-gradient(135deg, #e8f8f5, #d9f1ed);
+  color: var(--w-head-ink);
+  font-size: .88rem;
+  font-weight: 650;
+  line-height: 1.55;
+}
 .w-network-label, .w-label { display: block; margin: 12px 0 5px; color: var(--muted); font-size: .77rem; font-weight: 700; }
 .w-network, .w-label input, .w-label textarea, .w-label select {
   display: block; width: 100%; margin-top: 5px; padding: 12px;
