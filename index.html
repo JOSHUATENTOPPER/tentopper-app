@@ -42,7 +42,6 @@
     font: inherit; font-weight: 600; cursor: pointer;
   }
   .tab[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
-  .tab:focus-visible, .refresh:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
   .pair { color: var(--muted); font-size: 0.9rem; margin: 0; }
   .price {
     font-size: clamp(2.4rem, 12vw, 3.4rem);
@@ -57,7 +56,7 @@
   .change.up { color: var(--up); }
   .change.down { color: var(--down); }
   .note { color: var(--muted); font-size: 0.8rem; margin-top: 6px; }
-  .status { margin-top: 28px; color: var(--muted); font-size: 0.85rem; min-height: 1.2em; }
+  .status { margin-top: 28px; color: var(--muted); font-size: 0.85rem; min-height: 1.2em; word-break: break-word; }
   .status.error { color: var(--down); }
   .refresh {
     display: none; margin-top: 16px; width: 100%; padding: 12px; border: 0;
@@ -81,7 +80,7 @@
   <p class="pair" id="pair">BTC / USD</p>
   <p class="price" id="price">--</p>
   <p class="change" id="change">&nbsp;</p>
-  <p class="note">Change is measured since 00:00 UTC today.</p>
+  <p class="note">Daily change, from the fastest available source.</p>
 
   <p class="status" id="status" role="status">Loading...</p>
   <button class="refresh" id="refreshBtn">Refresh prices</button>
@@ -89,73 +88,115 @@
   <p class="disclaimer">For information only. Not financial advice.</p>
 
 <script>
-  const tg = window.Telegram && window.Telegram.WebApp;
-  if (tg) { tg.ready(); tg.expand(); }
+  var tg = window.Telegram && window.Telegram.WebApp;
+  try { if (tg) { tg.ready(); tg.expand(); } } catch (e) {}
 
-  const user = tg && tg.initDataUnsafe && tg.initDataUnsafe.user;
+  var user = tg && tg.initDataUnsafe && tg.initDataUnsafe.user;
   document.getElementById("greeting").textContent =
     user && user.first_name ? "Hi, " + user.first_name : "Hi there";
 
-  const PAIRS = { BTC: "XBTUSD", ETH: "ETHUSD", SOL: "SOLUSD" };
-  const els = {
+  var COINS = {
+    BTC: { kraken: "XBTUSD", gecko: "bitcoin", binance: "BTCUSDT" },
+    ETH: { kraken: "ETHUSD", gecko: "ethereum", binance: "ETHUSDT" },
+    SOL: { kraken: "SOLUSD", gecko: "solana", binance: "SOLUSDT" }
+  };
+
+  var els = {
     pair: document.getElementById("pair"),
     price: document.getElementById("price"),
     change: document.getElementById("change"),
-    status: document.getElementById("status"),
+    status: document.getElementById("status")
   };
-  let current = "BTC";
-  let lastPrice = null;
+  var current = "BTC";
+  var lastPrice = null;
+  var requestId = 0;
 
-  async function fetchFromKraken(sym) {
-    const res = await fetch("https://api.kraken.com/0/public/Ticker?pair=" + PAIRS[sym]);
-    const data = await res.json();
-    if (data.error && data.error.length) throw new Error(data.error[0]);
-    const t = Object.values(data.result)[0];
-    return { price: parseFloat(t.c[0]), open: parseFloat(t.o) };
+  function timed(url, ms) {
+    var ctrl = new AbortController();
+    var t = setTimeout(function () { ctrl.abort(); }, ms);
+    return fetch(url, { signal: ctrl.signal, cache: "no-store" })
+      .then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      })
+      .finally(function () { clearTimeout(t); });
   }
 
-  async function fetchFromCoinbase(sym) {
-    const res = await fetch("https://api.coinbase.com/v2/prices/" + sym + "-USD/spot");
-    const data = await res.json();
-    return { price: parseFloat(data.data.amount), open: null };
+  function fromKraken(sym) {
+    return timed("https://api.kraken.com/0/public/Ticker?pair=" + COINS[sym].kraken, 6000)
+      .then(function (d) {
+        if (d.error && d.error.length) throw new Error("Kraken: " + d.error[0]);
+        var t = Object.values(d.result)[0];
+        var price = parseFloat(t.c[0]);
+        var open = parseFloat(t.o);
+        return { price: price, pct: (price / open - 1) * 100, source: "Kraken" };
+      });
+  }
+
+  function fromGecko(sym) {
+    var id = COINS[sym].gecko;
+    return timed("https://api.coingecko.com/api/v3/simple/price?ids=" + id +
+      "&vs_currencies=usd&include_24hr_change=true", 6000)
+      .then(function (d) {
+        return { price: d[id].usd, pct: d[id].usd_24h_change, source: "CoinGecko" };
+      });
+  }
+
+  function fromBinance(sym) {
+    return timed("https://data-api.binance.vision/api/v3/ticker/24hr?symbol=" + COINS[sym].binance, 6000)
+      .then(function (d) {
+        return { price: parseFloat(d.lastPrice), pct: parseFloat(d.priceChangePercent), source: "Binance" };
+      });
+  }
+
+  function fromCoinbase(sym) {
+    return timed("https://api.coinbase.com/v2/prices/" + sym + "-USD/spot", 6000)
+      .then(function (d) {
+        return { price: parseFloat(d.data.amount), pct: null, source: "Coinbase" };
+      });
+  }
+
+  function getQuote(sym) {
+    return Promise.any([fromKraken(sym), fromGecko(sym), fromBinance(sym)])
+      .catch(function () { return fromCoinbase(sym); });
   }
 
   function fmt(n) {
-    const digits = n < 10 ? 4 : 2;
+    var digits = n < 10 ? 4 : 2;
     return "$" + n.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
   }
 
-  async function load() {
+  function load() {
+    var myId = ++requestId;
+    var sym = current;
     els.status.className = "status";
     els.status.textContent = "Updating...";
-    let quote;
-    try {
-      try { quote = await fetchFromKraken(current); }
-      catch (e) { quote = await fetchFromCoinbase(current); }
-    } catch (err) {
+
+    getQuote(sym).then(function (q) {
+      if (myId !== requestId) return;
+      els.pair.textContent = sym + " / USD";
+      els.price.textContent = fmt(q.price);
+      els.price.className = "price";
+      if (lastPrice !== null && q.price !== lastPrice) {
+        els.price.classList.add(q.price > lastPrice ? "up" : "down");
+      }
+      lastPrice = q.price;
+
+      if (q.pct !== null && !isNaN(q.pct)) {
+        var sign = q.pct >= 0 ? "+" : "";
+        els.change.textContent = sign + q.pct.toFixed(2) + "% today";
+        els.change.className = "change " + (q.pct >= 0 ? "up" : "down");
+      } else {
+        els.change.innerHTML = "&nbsp;";
+        els.change.className = "change";
+      }
+      els.status.textContent = "Updated " + new Date().toLocaleTimeString() + " via " + q.source;
+    }).catch(function (err) {
+      if (myId !== requestId) return;
       els.status.className = "status error";
-      els.status.textContent = "Couldn't load prices. Check your connection, then tap Refresh.";
-      return;
-    }
-    els.pair.textContent = current + " / USD";
-    els.price.textContent = fmt(quote.price);
-
-    els.price.className = "price";
-    if (lastPrice !== null && quote.price !== lastPrice) {
-      els.price.classList.add(quote.price > lastPrice ? "up" : "down");
-    }
-    lastPrice = quote.price;
-
-    if (quote.open) {
-      const pct = (quote.price / quote.open - 1) * 100;
-      const sign = pct >= 0 ? "+" : "";
-      els.change.textContent = sign + pct.toFixed(2) + "% today";
-      els.change.className = "change " + (pct >= 0 ? "up" : "down");
-    } else {
-      els.change.innerHTML = "&nbsp;";
-      els.change.className = "change";
-    }
-    els.status.textContent = "Updated " + new Date().toLocaleTimeString();
+      els.status.textContent = "Couldn't load prices from any source. Try switching between Wi-Fi and mobile data, then tap Refresh. (" +
+        (err && err.message ? err.message : "network error") + ")";
+    });
   }
 
   document.querySelectorAll(".tab").forEach(function (btn) {
@@ -171,10 +212,10 @@
     });
   });
 
-  const refreshBtn = document.getElementById("refreshBtn");
+  var refreshBtn = document.getElementById("refreshBtn");
   refreshBtn.addEventListener("click", load);
 
-  if (tg && tg.MainButton) {
+  if (tg && tg.MainButton && tg.initData) {
     tg.MainButton.setText("Refresh prices");
     tg.MainButton.show();
     tg.MainButton.onClick(load);
