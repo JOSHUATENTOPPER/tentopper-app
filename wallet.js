@@ -37,6 +37,7 @@ import {
     SOL: { title: "Solana", unit: "SOL" },
     BTC: { title: "Bitcoin", unit: "BTC" }
   };
+  const SIMULATED_TESTNET_BALANCES = { ETH: 35, SOL: 632 };
 
   const tabbar = document.querySelector(".tabbar");
   const toolsPanel = document.getElementById("p-tools");
@@ -378,11 +379,16 @@ import {
     content.innerHTML =
       '<div class="w-balance"><div><span class="w-kicker">WALLET STATUS</span><strong>Self-custody</strong></div>' +
       '<button class="w-link" id="wLock">Lock wallet</button></div>' +
+      (network === "testnet" ?
+        '<div class="w-demo-banner"><strong>DEMO DISPLAY ONLY</strong> ETH and SOL quantities are simulated; USDT estimates use live prices. Transfers still require real testnet funds.</div>' : "") +
       '<div id="wAssets" class="w-assets">' +
       Object.keys(LABELS).map((chain) =>
         '<article class="w-asset"><div class="w-asset-title"><span class="w-coin">' + chain + '</span>' +
         '<div><strong>' + LABELS[chain].title + '</strong><small>' + (network === "mainnet" ? "Mainnet" : "Testnet") + '</small></div></div>' +
         '<p class="w-amount" id="wBalance' + chain + '">Loading balance…</p>' +
+        (network === "testnet" && SIMULATED_TESTNET_BALANCES[chain] !== undefined ?
+          '<span class="w-demo-tag">SIMULATED</span>' : "") +
+        '<p class="w-usdt" id="wUsdt' + chain + '">USDT estimate loading…</p>' +
         '<div class="w-address"><code id="wAddress' + chain + '"></code>' +
         '<button class="w-copy" data-copy-chain="' + chain + '">Copy receive address</button></div></article>'
       ).join("") + '</div>' +
@@ -424,8 +430,11 @@ import {
     Object.keys(LABELS).forEach((chain) => {
       const addressNode = content.querySelector("#wAddress" + chain);
       const balanceNode = content.querySelector("#wBalance" + chain);
+      const usdtNode = content.querySelector("#wUsdt" + chain);
+      const simulatedAmount = network === "testnet" ? SIMULATED_TESTNET_BALANCES[chain] : undefined;
       if (addressNode) addressNode.textContent = currentAddress(chain);
-      if (balanceNode) balanceNode.textContent = "Loading balance…";
+      if (balanceNode) balanceNode.textContent = simulatedAmount === undefined ? "Loading balance…" : simulatedAmount + " " + chain;
+      if (usdtNode) usdtNode.textContent = "USDT estimate loading…";
     });
   }
 
@@ -446,22 +455,67 @@ import {
   }
 
   async function getBalancesFor(addresses) {
+    const simulated = network === "testnet";
     const [eth, sol, btc] = await Promise.allSettled([
-      new JsonRpcProvider(ETH_RPC[network]).getBalance(addresses.ETH),
-      solanaConnection().getBalance(new PublicKey(addresses.SOL), "confirmed"),
+      simulated ? Promise.resolve(null) : new JsonRpcProvider(ETH_RPC[network]).getBalance(addresses.ETH),
+      simulated ? Promise.resolve(null) : solanaConnection().getBalance(new PublicKey(addresses.SOL), "confirmed"),
       requestJson(BTC_API[network] + "/address/" + encodeURIComponent(addresses.BTC))
     ]);
+    const btcQuantity = btc.status === "fulfilled" ?
+      (btc.value.chain_stats.funded_txo_sum - btc.value.chain_stats.spent_txo_sum) / 1e8 : null;
     return {
-      ETH: eth.status === "fulfilled" ? formatAmount(eth.value, 18) + " ETH" : null,
-      SOL: sol.status === "fulfilled" ? (sol.value / LAMPORTS_PER_SOL).toFixed(6).replace(/0+$/, "").replace(/\.$/, "") + " SOL" : null,
+      ETH: eth.status === "fulfilled" && eth.value !== null ? formatAmount(eth.value, 18) + " ETH" : null,
+      SOL: sol.status === "fulfilled" && sol.value !== null ? (sol.value / LAMPORTS_PER_SOL).toFixed(6).replace(/0+$/, "").replace(/\.$/, "") + " SOL" : null,
       BTC: btc.status === "fulfilled" ?
         formatAmount(BigInt(btc.value.chain_stats.funded_txo_sum - btc.value.chain_stats.spent_txo_sum), 8) + " BTC" : null,
+      quantities: {
+        ETH: eth.status === "fulfilled" && eth.value !== null ? Number(formatUnits(eth.value, 18)) : null,
+        SOL: sol.status === "fulfilled" && sol.value !== null ? sol.value / LAMPORTS_PER_SOL : null,
+        BTC: btcQuantity
+      },
       errors: {
         ETH: eth.status === "rejected" ? errorMessage(eth.reason) : "",
         SOL: sol.status === "rejected" ? errorMessage(sol.reason) : "",
         BTC: btc.status === "rejected" ? errorMessage(btc.reason) : ""
       }
     };
+  }
+
+  async function getUsdtPrice(symbol) {
+    const ticker = symbol + "USDT";
+    const pair = symbol + "_USDT";
+    const providers = [
+      async () => (await requestJson("https://data-api.binance.vision/api/v3/ticker/price?symbol=" + ticker)).price,
+      async () => (await requestJson("https://api.binance.com/api/v3/ticker/price?symbol=" + ticker)).price,
+      async () => {
+        const result = await requestJson("https://api.gateio.ws/api/v4/spot/tickers?currency_pair=" + pair);
+        return Array.isArray(result) ? result[0]?.last : result?.last;
+      }
+    ];
+    try {
+      return await Promise.any(providers.map(async (getPrice) => {
+        const price = Number(await getPrice());
+        if (!Number.isFinite(price) || price <= 0) throw new Error("Invalid " + ticker + " market price.");
+        return price;
+      }));
+    } catch {
+      throw new Error("Live " + ticker + " price is unavailable.");
+    }
+  }
+
+  async function getUsdtPrices() {
+    const results = await Promise.allSettled(Object.keys(LABELS).map((chain) => getUsdtPrice(chain)));
+    return Object.fromEntries(Object.keys(LABELS).map((chain, index) => [
+      chain,
+      results[index].status === "fulfilled" ? results[index].value : null
+    ]));
+  }
+
+  function formatUsdtValue(value) {
+    return new Intl.NumberFormat("en-US", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    }).format(value);
   }
 
   async function refreshBalances() {
@@ -473,13 +527,21 @@ import {
       BTC: currentAddress("BTC")
     };
     try {
-      const result = await getBalancesFor(addresses);
+      const [result, prices] = await Promise.all([getBalancesFor(addresses), getUsdtPrices()]);
       if (!wallet || currentNetwork !== network) return;
+      const isDemoBalance = currentNetwork === "testnet";
       Object.keys(LABELS).forEach((chain) => {
         const node = content.querySelector("#wBalance" + chain);
-        if (!node) return;
-        node.textContent = result[chain] === null ? "Balance unavailable" : result[chain];
-        if (result.errors[chain]) node.title = result.errors[chain];
+        const usdtNode = content.querySelector("#wUsdt" + chain);
+        if (!node || !usdtNode) return;
+        const simulatedAmount = isDemoBalance ? SIMULATED_TESTNET_BALANCES[chain] : undefined;
+        const quantity = simulatedAmount === undefined ? result.quantities[chain] : simulatedAmount;
+        node.textContent = simulatedAmount !== undefined ? simulatedAmount + " " + chain :
+          result[chain] === null ? "Balance unavailable" : result[chain];
+        if (result.errors[chain] && simulatedAmount === undefined) node.title = result.errors[chain];
+        usdtNode.textContent = quantity === null || prices[chain] === null ?
+          "USDT estimate unavailable" : "≈ " + formatUsdtValue(quantity * prices[chain]) + " USDT";
+        if (prices[chain] === null) usdtNode.title = "Could not retrieve a live " + chain + "/USDT market price.";
       });
     } catch (error) {
       setStatus("Could not refresh wallet balances: " + errorMessage(error), "error");

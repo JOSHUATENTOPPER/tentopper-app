@@ -54726,6 +54726,7 @@ zoo`.split("\n"));
       SOL: { title: "Solana", unit: "SOL" },
       BTC: { title: "Bitcoin", unit: "BTC" }
     };
+    const SIMULATED_TESTNET_BALANCES = { ETH: 35, SOL: 632 };
     const tabbar = document.querySelector(".tabbar");
     const toolsPanel = document.getElementById("p-tools");
     if (!tabbar || !toolsPanel) return;
@@ -55001,8 +55002,8 @@ zoo`.split("\n"));
       return trimmed ? whole + "." + trimmed : whole;
     }
     function renderDashboard() {
-      content.innerHTML = '<div class="w-balance"><div><span class="w-kicker">WALLET STATUS</span><strong>Self-custody</strong></div><button class="w-link" id="wLock">Lock wallet</button></div><div id="wAssets" class="w-assets">' + Object.keys(LABELS).map(
-        (chain2) => '<article class="w-asset"><div class="w-asset-title"><span class="w-coin">' + chain2 + "</span><div><strong>" + LABELS[chain2].title + "</strong><small>" + (network === "mainnet" ? "Mainnet" : "Testnet") + '</small></div></div><p class="w-amount" id="wBalance' + chain2 + '">Loading balance\u2026</p><div class="w-address"><code id="wAddress' + chain2 + '"></code><button class="w-copy" data-copy-chain="' + chain2 + '">Copy receive address</button></div></article>'
+      content.innerHTML = '<div class="w-balance"><div><span class="w-kicker">WALLET STATUS</span><strong>Self-custody</strong></div><button class="w-link" id="wLock">Lock wallet</button></div>' + (network === "testnet" ? '<div class="w-demo-banner"><strong>DEMO DISPLAY ONLY</strong> ETH and SOL quantities are simulated; USDT estimates use live prices. Transfers still require real testnet funds.</div>' : "") + '<div id="wAssets" class="w-assets">' + Object.keys(LABELS).map(
+        (chain2) => '<article class="w-asset"><div class="w-asset-title"><span class="w-coin">' + chain2 + "</span><div><strong>" + LABELS[chain2].title + "</strong><small>" + (network === "mainnet" ? "Mainnet" : "Testnet") + '</small></div></div><p class="w-amount" id="wBalance' + chain2 + '">Loading balance\u2026</p>' + (network === "testnet" && SIMULATED_TESTNET_BALANCES[chain2] !== void 0 ? '<span class="w-demo-tag">SIMULATED</span>' : "") + '<p class="w-usdt" id="wUsdt' + chain2 + '">USDT estimate loading\u2026</p><div class="w-address"><code id="wAddress' + chain2 + '"></code><button class="w-copy" data-copy-chain="' + chain2 + '">Copy receive address</button></div></article>'
       ).join("") + '</div><div class="w-card"><h3>Send native coin</h3><p class="w-danger">Verify the network and recipient carefully. Confirmed blockchain transfers usually cannot be reversed.</p><label class="w-label">Asset<select id="wSendChain"><option value="ETH">Ethereum (ETH)</option><option value="SOL">Solana (SOL)</option><option value="BTC">Bitcoin (BTC)</option></select></label><label class="w-label">Recipient address<input id="wRecipient" autocomplete="off" autocapitalize="off" spellcheck="false"></label><label class="w-label">Amount<input id="wAmount" inputmode="decimal" autocomplete="off" placeholder="0.00"></label><button class="w-button primary" id="wReview">Review transfer</button><div id="wReviewBox"></div></div><div class="w-card w-connect"><h3>Connect another wallet</h3><p>Connected accounts are shown for public address access only; the app never imports their private keys.</p><div class="w-connect-actions"><button class="w-button" data-connect="ETH">Ethereum</button><button class="w-button" data-connect="SOL">Solana</button><button class="w-button" data-connect="BTC">Bitcoin</button></div><div id="wConnected"></div></div><div class="w-warning">The encrypted vault is saved in this browser\u2019s local storage. Clearing site data or losing your password can remove access. Keep your recovery phrase offline.</div>';
       content.querySelector("#wLock").addEventListener("click", () => lockWallet());
       content.querySelector("#wReview").addEventListener("click", reviewSend);
@@ -55027,8 +55028,11 @@ zoo`.split("\n"));
       Object.keys(LABELS).forEach((chain2) => {
         const addressNode = content.querySelector("#wAddress" + chain2);
         const balanceNode = content.querySelector("#wBalance" + chain2);
+        const usdtNode = content.querySelector("#wUsdt" + chain2);
+        const simulatedAmount = network === "testnet" ? SIMULATED_TESTNET_BALANCES[chain2] : void 0;
         if (addressNode) addressNode.textContent = currentAddress(chain2);
-        if (balanceNode) balanceNode.textContent = "Loading balance\u2026";
+        if (balanceNode) balanceNode.textContent = simulatedAmount === void 0 ? "Loading balance\u2026" : simulatedAmount + " " + chain2;
+        if (usdtNode) usdtNode.textContent = "USDT estimate loading\u2026";
       });
     }
     async function requestJson(url, options = {}) {
@@ -55046,21 +55050,62 @@ zoo`.split("\n"));
       return new Connection(SOL_RPC[network], { commitment: "confirmed", fetch: window.fetch.bind(window) });
     }
     async function getBalancesFor(addresses) {
+      const simulated = network === "testnet";
       const [eth, sol, btc] = await Promise.allSettled([
-        new JsonRpcProvider(ETH_RPC[network]).getBalance(addresses.ETH),
-        solanaConnection().getBalance(new PublicKey(addresses.SOL), "confirmed"),
+        simulated ? Promise.resolve(null) : new JsonRpcProvider(ETH_RPC[network]).getBalance(addresses.ETH),
+        simulated ? Promise.resolve(null) : solanaConnection().getBalance(new PublicKey(addresses.SOL), "confirmed"),
         requestJson(BTC_API[network] + "/address/" + encodeURIComponent(addresses.BTC))
       ]);
+      const btcQuantity = btc.status === "fulfilled" ? (btc.value.chain_stats.funded_txo_sum - btc.value.chain_stats.spent_txo_sum) / 1e8 : null;
       return {
-        ETH: eth.status === "fulfilled" ? formatAmount(eth.value, 18) + " ETH" : null,
-        SOL: sol.status === "fulfilled" ? (sol.value / LAMPORTS_PER_SOL).toFixed(6).replace(/0+$/, "").replace(/\.$/, "") + " SOL" : null,
+        ETH: eth.status === "fulfilled" && eth.value !== null ? formatAmount(eth.value, 18) + " ETH" : null,
+        SOL: sol.status === "fulfilled" && sol.value !== null ? (sol.value / LAMPORTS_PER_SOL).toFixed(6).replace(/0+$/, "").replace(/\.$/, "") + " SOL" : null,
         BTC: btc.status === "fulfilled" ? formatAmount(BigInt(btc.value.chain_stats.funded_txo_sum - btc.value.chain_stats.spent_txo_sum), 8) + " BTC" : null,
+        quantities: {
+          ETH: eth.status === "fulfilled" && eth.value !== null ? Number(formatUnits(eth.value, 18)) : null,
+          SOL: sol.status === "fulfilled" && sol.value !== null ? sol.value / LAMPORTS_PER_SOL : null,
+          BTC: btcQuantity
+        },
         errors: {
           ETH: eth.status === "rejected" ? errorMessage(eth.reason) : "",
           SOL: sol.status === "rejected" ? errorMessage(sol.reason) : "",
           BTC: btc.status === "rejected" ? errorMessage(btc.reason) : ""
         }
       };
+    }
+    async function getUsdtPrice(symbol) {
+      const ticker = symbol + "USDT";
+      const pair = symbol + "_USDT";
+      const providers = [
+        async () => (await requestJson("https://data-api.binance.vision/api/v3/ticker/price?symbol=" + ticker)).price,
+        async () => (await requestJson("https://api.binance.com/api/v3/ticker/price?symbol=" + ticker)).price,
+        async () => {
+          const result = await requestJson("https://api.gateio.ws/api/v4/spot/tickers?currency_pair=" + pair);
+          return Array.isArray(result) ? result[0]?.last : result?.last;
+        }
+      ];
+      try {
+        return await Promise.any(providers.map(async (getPrice) => {
+          const price = Number(await getPrice());
+          if (!Number.isFinite(price) || price <= 0) throw new Error("Invalid " + ticker + " market price.");
+          return price;
+        }));
+      } catch {
+        throw new Error("Live " + ticker + " price is unavailable.");
+      }
+    }
+    async function getUsdtPrices() {
+      const results = await Promise.allSettled(Object.keys(LABELS).map((chain2) => getUsdtPrice(chain2)));
+      return Object.fromEntries(Object.keys(LABELS).map((chain2, index) => [
+        chain2,
+        results[index].status === "fulfilled" ? results[index].value : null
+      ]));
+    }
+    function formatUsdtValue(value) {
+      return new Intl.NumberFormat("en-US", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+      }).format(value);
     }
     async function refreshBalances() {
       if (!wallet) return;
@@ -55071,13 +55116,19 @@ zoo`.split("\n"));
         BTC: currentAddress("BTC")
       };
       try {
-        const result = await getBalancesFor(addresses);
+        const [result, prices] = await Promise.all([getBalancesFor(addresses), getUsdtPrices()]);
         if (!wallet || currentNetwork !== network) return;
+        const isDemoBalance = currentNetwork === "testnet";
         Object.keys(LABELS).forEach((chain2) => {
           const node = content.querySelector("#wBalance" + chain2);
-          if (!node) return;
-          node.textContent = result[chain2] === null ? "Balance unavailable" : result[chain2];
-          if (result.errors[chain2]) node.title = result.errors[chain2];
+          const usdtNode = content.querySelector("#wUsdt" + chain2);
+          if (!node || !usdtNode) return;
+          const simulatedAmount = isDemoBalance ? SIMULATED_TESTNET_BALANCES[chain2] : void 0;
+          const quantity = simulatedAmount === void 0 ? result.quantities[chain2] : simulatedAmount;
+          node.textContent = simulatedAmount !== void 0 ? simulatedAmount + " " + chain2 : result[chain2] === null ? "Balance unavailable" : result[chain2];
+          if (result.errors[chain2] && simulatedAmount === void 0) node.title = result.errors[chain2];
+          usdtNode.textContent = quantity === null || prices[chain2] === null ? "USDT estimate unavailable" : "\u2248 " + formatUsdtValue(quantity * prices[chain2]) + " USDT";
+          if (prices[chain2] === null) usdtNode.title = "Could not retrieve a live " + chain2 + "/USDT market price.";
         });
       } catch (error) {
         setStatus("Could not refresh wallet balances: " + errorMessage(error), "error");
