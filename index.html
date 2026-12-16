@@ -1679,4 +1679,140 @@ function priceAtSec(s, t) {
   }, 250);
 })();
 </script>
-<style>.chips .btn{width:auto}</style>
+<style>
+  :root {
+    --bg: #f3f7f7;
+    --panel: #ffffff;
+    --text: #17272c;
+    --muted: #74848a;
+    --accent: #087f72;
+    --accent-text: #ffffff;
+    --up: #138767;
+    --down: #d65b57;
+    color-scheme: light;
+  }
+  html, body { min-height: 100%; }
+  body {
+    position: relative;
+    max-width: 640px;
+    padding: max(24px, env(safe-area-inset-top)) 18px calc(112px + env(safe-area-inset-bottom));
+    background:
+      radial-gradient(ellipse at 92% 0%, rgba(8,127,114,.11), transparent 34rem),
+      var(--bg);
+    color: var(--text);
+    font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    letter-spacing: -.012em;
+  }
+  #greeting {
+    margin: 0 0 3px;
+    font-size: 1.55rem;
+    font-weight: 750;
+    letter-spacing: -.045em;
+  }
+  #greeting::before {
+    content: "TENTOPPER  /  MARKET DESK";
+    display: block;
+    margin-bottom: 10px;
+    color: var(--accent);
+    font-size: .67rem;
+    font-weight: 800;
+    letter-spacing: .14em;
+  }
+  .sub { margin-bottom: 22px; color: var(--muted); font-size: .88rem; }
+  .row { gap: 7px; margin-bottom: 10px; }
+  .btn {
+    min-height: 42px;
+    border: 1px solid #e1e9e9;
+    border-radius: 12px;
+    background: #edf3f2;
+    color: #64757a;
+    transition: background .16s ease, color .16s ease, transform .16s ease, box-shadow .16s ease;
+  }
+  .btn:active { transform: scale(.97); }
+  .btn[aria-pressed="true"] {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: #fff;
+    box-shadow: 0 5px 14px rgba(8,127,114,.2);
+  }
+  .btn.small { min-height: 36px; border-radius: 10px; }
+  #coins { padding: 5px; border: 1px solid #e3ebeb; border-radius: 15px; background: rgba(255,255,255,.72); }
+  #tfs { margin-top: 12px; }
+  .pair {
+    margin-top: 22px;
+    color: var(--text);
+    font-size: .86rem;
+    font-weight: 700;
+  }
+  .pair::before {
+    content: "MARKET SNAPSHOT";
+    display: block;
+    margin-bottom: 7px;
+    color: var(--muted);
+    font-size: .64rem;
+    font-weight: 800;
+    letter-spacing: .13em;
+  }
+  .price {
+    margin: 0 0 1px;
+    font-size: clamp(2.6rem, 11vw, 3.5rem);
+    font-weight: 760;
+    letter-spacing: -.06em;
+    line-height: 1.08;
+  }
+  .change { margin: 4px 0 16px; font-size: .88rem; }
+  #chart {
+    height: 310px;
+    border: 1px solid #e3ebeb;
+    border-radius: 18px;
+    background: var(--panel);
+    box-shadow: 0 12px 30px rgba(24,56,60,.06);
+  }
+  .legend { margin: 10px 4px 0; font-size: .72rem; }
+  .card {
+    margin-top: 14px;
+    padding: 18px;
+    border: 1px solid #e3ebeb;
+    border-radius: 18px;
+    background: var(--panel);
+    box-shadow: 0 10px 24px rgba(24,56,60,.045);
+  }
+  .bias { letter-spacing: -.02em; }
+  .status { margin: 12px 4px 0; font-size: .75rem; }
+  .disclaimer { margin: 16px 4px 88px; font-size: .72rem; }
+  .refresh { border-radius: 12px; }
+  .tabbar {
+    left: 50%;
+    right: auto;
+    bottom: max(10px, env(safe-area-inset-bottom));
+    width: min(600px, calc(100% - 24px));
+    transform: translateX(-50%);
+    padding: 7px 8px;
+    border: 1px solid rgba(208,222,221,.95);
+    border-radius: 20px;
+    background: rgba(255,255,255,.94);
+    box-shadow: 0 12px 36px rgba(27,56,59,.16);
+    backdrop-filter: blur(18px);
+  }
+  .tabbar button {
+    min-height: 52px;
+    border-radius: 14px;
+    gap: 2px;
+    padding: 5px 0;
+    font-size: .68rem;
+    transition: background .16s ease, color .16s ease;
+  }
+  .tabbar button[aria-current="page"] { background: #e6f4f1; color: var(--accent); }
+  .tabbar svg { width: 21px; height: 21px; }
+  .tool h2 { margin-bottom: 7px; font-size: 1.08rem; letter-spacing: -.025em; }
+  .tool input { border-color: #dce6e6; border-radius: 12px; background: #f7fafa; }
+  .tool .btn { width: auto; padding: 8px 14px; }
+  .news-item { border: 1px solid #e3ebeb; border-radius: 15px; box-shadow: 0 6px 16px rgba(24,56,60,.04); }
+  .news-head h2 { font-size: 1.18rem; letter-spacing: -.03em; }
+  .chips .btn { width: auto; }
+  @media (max-width: 380px) {
+    body { padding-right: 14px; padding-left: 14px; }
+    .card { padding: 15px; }
+    .tabbar { width: calc(100% - 16px); }
+  }
+</style>
