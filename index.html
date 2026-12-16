@@ -751,3 +751,223 @@ function backtest(c) {
   });
 })();
 </script>
+<script>
+(function () {
+  function $(id) { return document.getElementById(id); }
+  function load(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }
+  function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+function pnl(j) {
+  if (!(j.exit > 0)) return null;
+  var d = j.side * (j.exit - j.entry);
+  return { p: d / j.entry * 100, r: j.stop > 0 && j.stop !== j.entry ? d / Math.abs(j.entry - j.stop) : null };
+}
+function stats(list) {
+  var closed = list.map(pnl).filter(function (x) { return x; });
+  var rs = closed.filter(function (x) { return x.r !== null; });
+  var sum = function (a, k) { return a.reduce(function (s, x) { return s + x[k]; }, 0); };
+  return {
+    n: closed.length,
+    win: closed.length ? closed.filter(function (x) { return x.p > 0; }).length / closed.length * 100 : 0,
+    avg: closed.length ? sum(closed, "p") / closed.length : 0,
+    total: sum(closed, "p"),
+    avgR: rs.length ? sum(rs, "r") / rs.length : null
+  };
+}
+
+  var bar = document.querySelector(".tabbar"), pTools = $("p-tools");
+  if (!bar || !pTools) return;
+
+  var css = document.createElement("style");
+  css.textContent =
+    ".fg-num{font-size:2.4rem;font-weight:700;line-height:1.1}.fg-num small{font-size:.95rem;font-weight:600;color:var(--muted);margin-left:8px}" +
+    ".fg-bar{height:10px;border-radius:5px;background:linear-gradient(90deg,#ec5b5b,#f5a524,#e8d44d,#9bd35a,#2fbf71);position:relative;margin:16px 4px 10px}" +
+    ".fg-dot{position:absolute;top:-5px;width:20px;height:20px;border-radius:50%;background:var(--text);border:3px solid var(--panel);transform:translateX(-50%)}" +
+    ".wl-row,.j-row{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid rgba(128,128,128,.15);font-variant-numeric:tabular-nums}" +
+    ".wl-sym{font-weight:700;width:58px}.wl-px{flex:1;text-align:right}.wl-ch{width:76px;text-align:right;font-weight:600}" +
+    ".x{background:none;border:0;color:var(--muted);font-size:1.1rem;cursor:pointer;padding:4px 8px}" +
+    ".up{color:var(--up)}.down{color:var(--down)}" +
+    ".j-main{flex:1;min-width:0}.j-top{font-weight:600;font-size:.92rem}.j-sub{color:var(--muted);font-size:.76rem;word-break:break-word}" +
+    ".j-close{display:flex;gap:6px;margin-top:6px}.j-close input{margin:0;padding:7px 10px;font-size:.9rem}.j-close .btn{flex:0 0 70px;margin:0}";
+  document.head.appendChild(css);
+
+  /* ---------- Market tab ---------- */
+  var pMarket = document.createElement("div");
+  pMarket.className = "panel"; pMarket.id = "p-market";
+  pTools.parentNode.insertBefore(pMarket, pTools);
+  pMarket.innerHTML =
+    '<div class="card tool" style="margin-top:0"><h2>Fear and Greed</h2><div id="fgBody"><p class="hint">Loading...</p></div></div>' +
+    '<div class="card tool"><h2>Watchlist</h2><div id="wlList"></div>' +
+    '<div class="row" style="margin:12px 0 0"><input id="wlIn" placeholder="Add a coin, e.g. XRP" autocapitalize="characters" style="margin:0;flex:1">' +
+    '<button class="btn small" id="wlAdd" style="flex:0 0 80px">Add</button></div><p class="hint" id="wlMsg" style="margin:8px 0 0"></p></div>';
+
+  var btn = document.createElement("button");
+  btn.dataset.p = "p-market";
+  btn.innerHTML = '<svg viewBox="0 0 24 24"><path d="M5 20V11M12 20V4M19 20v-6"/></svg><span>Market</span>';
+  bar.insertBefore(btn, bar.children[2] || null);
+  btn.addEventListener("click", function () {
+    document.querySelectorAll(".panel").forEach(function (p) { p.classList.toggle("on", p === pMarket); });
+    bar.querySelectorAll("button").forEach(function (b) {
+      if (b === btn) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+    });
+    window.scrollTo(0, 0);
+    loadFG(); refreshWatch();
+  });
+  bar.querySelectorAll("button").forEach(function (b) {
+    if (b !== btn) b.addEventListener("click", function () { pMarket.classList.remove("on"); });
+  });
+
+  /* Fear and Greed */
+  function fgLabel(v) { return v < 25 ? "Extreme fear" : v < 45 ? "Fear" : v < 55 ? "Neutral" : v < 75 ? "Greed" : "Extreme greed"; }
+  function loadFG() {
+    timed("https://api.alternative.me/fng/?limit=30", 7000).then(function (d) {
+      var a = d.data, v = Math.round(+a[0].value);
+      if (!(v >= 0 && v <= 100)) throw new Error("bad data");
+      function row(name, i) {
+        if (!a[i]) return "";
+        var x = Math.round(+a[i].value);
+        return "<div><span>" + name + "</span><b>" + x + ", " + fgLabel(x) + "</b></div>";
+      }
+      $("fgBody").innerHTML =
+        '<div class="fg-num">' + v + "<small>" + fgLabel(v) + "</small></div>" +
+        '<div class="fg-bar"><i class="fg-dot" style="left:' + v + '%"></i></div>' +
+        '<div class="out">' + row("Yesterday", 1) + row("Last week", 7) + row("Last month", 29) + "</div>" +
+        '<p class="hint" style="margin-top:10px">A mood gauge from alternative.me, not a trading signal.</p>';
+    }).catch(function () {
+      $("fgBody").innerHTML = '<p class="hint">Couldn\'t load the index. Try again in a minute.</p>';
+    });
+  }
+
+  /* Watchlist */
+  function quote(sym) {
+    var bn = ["https://data-api.binance.vision", "https://api.binance.com"].map(function (h) {
+      return timed(h + "/api/v3/ticker/24hr?symbol=" + sym + "USDT", 6000).then(function (d) {
+        if (!d.lastPrice) throw new Error("none");
+        return { price: +d.lastPrice, pct: +d.priceChangePercent };
+      });
+    });
+    var gate = timed("https://api.gateio.ws/api/v4/spot/tickers?currency_pair=" + sym + "_USDT", 6000).then(function (d) {
+      var t = Array.isArray(d) ? d[0] : d;
+      if (!t || !t.last) throw new Error("none");
+      return { price: +t.last, pct: +t.change_percentage };
+    });
+    return Promise.any(bn.concat([gate]));
+  }
+  function coins() { var c = load("tt_watch"); return Array.isArray(c) && c.length ? c : ["BTC", "ETH", "SOL"]; }
+  var wlReq = 0;
+  function refreshWatch() {
+    var id = ++wlReq, list = coins(), box = $("wlList");
+    box.textContent = "";
+    list.forEach(function (sym) {
+      var row = document.createElement("div"); row.className = "wl-row";
+      row.innerHTML = '<span class="wl-sym"></span><span class="wl-px">...</span><span class="wl-ch"></span>';
+      row.firstChild.textContent = sym;
+      var x = document.createElement("button");
+      x.className = "x"; x.textContent = "\u2715"; x.setAttribute("aria-label", "Remove " + sym);
+      x.addEventListener("click", function () { save("tt_watch", coins().filter(function (c) { return c !== sym; })); refreshWatch(); });
+      row.appendChild(x);
+      box.appendChild(row);
+      quote(sym).then(function (q) {
+        if (id !== wlReq) return;
+        row.children[1].textContent = fmt(q.price);
+        row.children[2].textContent = (q.pct >= 0 ? "+" : "") + q.pct.toFixed(2) + "%";
+        row.children[2].className = "wl-ch " + (q.pct >= 0 ? "up" : "down");
+      }).catch(function () {
+        if (id !== wlReq) return;
+        row.children[1].textContent = "Not found";
+      });
+    });
+  }
+  $("wlAdd").addEventListener("click", function () {
+    var s = $("wlIn").value.trim().toUpperCase(), msg = $("wlMsg"), list = coins();
+    if (!/^[A-Z0-9]{2,10}$/.test(s)) { msg.textContent = "Use the coin's ticker, like XRP or DOGE."; return; }
+    if (list.indexOf(s) >= 0) { msg.textContent = s + " is already on your list."; return; }
+    if (list.length >= 12) { msg.textContent = "The list is full (12 coins). Remove one first."; return; }
+    list.push(s); save("tt_watch", list);
+    $("wlIn").value = ""; msg.textContent = "";
+    refreshWatch();
+  });
+  setInterval(function () { if (pMarket.classList.contains("on")) refreshWatch(); }, 30000);
+
+  /* ---------- Trade journal (in the Tools tab) ---------- */
+  pTools.insertAdjacentHTML("beforeend",
+    '<div class="card tool"><h2>Trade journal</h2><p class="hint">Saved on this device only.</p>' +
+    '<div class="row" id="jSide"><button class="btn small" data-s="1" aria-pressed="true">Long</button>' +
+    '<button class="btn small" data-s="-1" aria-pressed="false">Short</button></div>' +
+    '<label>Coin<input id="jCoin" placeholder="BTC" autocapitalize="characters"></label>' +
+    '<label>Entry price<input id="jEntry" inputmode="decimal"></label>' +
+    '<label>Stop price (optional)<input id="jStop" inputmode="decimal"></label>' +
+    '<label>Exit price (leave empty if still open)<input id="jExit" inputmode="decimal"></label>' +
+    '<label>Notes<input id="jNote" maxlength="120"></label>' +
+    '<button class="btn" id="jAdd">Save trade</button><p class="hint" id="jMsg" style="margin:8px 0 0"></p>' +
+    '<div class="out" id="jSum"></div><div id="jList"></div></div>');
+
+  var side = 1;
+  document.querySelectorAll("#jSide .btn").forEach(function (b) {
+    b.addEventListener("click", function () {
+      side = +b.dataset.s;
+      document.querySelectorAll("#jSide .btn").forEach(function (x) { x.setAttribute("aria-pressed", String(x === b)); });
+    });
+  });
+  function n(id) { return parseFloat(String($(id).value).replace(",", ".")); }
+  function jobs() { var j = load("tt_journal"); return Array.isArray(j) ? j : []; }
+
+  function renderJournal() {
+    var list = jobs(), st = stats(list), box = $("jList");
+    $("jSum").innerHTML = st.n
+      ? "<div><span>Closed trades</span><b>" + st.n + "</b></div>" +
+        "<div><span>Win rate</span><b>" + st.win.toFixed(0) + "%</b></div>" +
+        "<div><span>Average per trade</span><b>" + st.avg.toFixed(2) + "%</b></div>" +
+        "<div><span>Total</span><b>" + st.total.toFixed(2) + "%</b></div>" +
+        (st.avgR === null ? "" : "<div><span>Average R</span><b>" + st.avgR.toFixed(2) + "R</b></div>")
+      : "<p>Close a trade to see your results here.</p>";
+    box.textContent = "";
+    list.slice().reverse().forEach(function (j) {
+      var r = pnl(j), row = document.createElement("div"), main = document.createElement("div");
+      row.className = "j-row"; main.className = "j-main";
+      var top = document.createElement("div"); top.className = "j-top";
+      var sd = document.createElement("span");
+      sd.className = j.side > 0 ? "up" : "down"; sd.textContent = (j.side > 0 ? "LONG " : "SHORT ") + j.coin;
+      var res = document.createElement("span");
+      res.style.float = "right";
+      res.textContent = r ? (r.p >= 0 ? "+" : "") + r.p.toFixed(2) + "%" + (r.r !== null ? ", " + r.r.toFixed(1) + "R" : "") : "Open";
+      res.className = r ? (r.p >= 0 ? "up" : "down") : "";
+      top.appendChild(sd); top.appendChild(res);
+      var sub = document.createElement("div"); sub.className = "j-sub";
+      sub.textContent = fmt(j.entry) + (j.exit ? " to " + fmt(j.exit) : "") + ", " + new Date(j.t).toLocaleDateString() + (j.note ? ", " + j.note : "");
+      main.appendChild(top); main.appendChild(sub);
+      if (!r) {
+        var cl = document.createElement("div"); cl.className = "j-close";
+        var inp = document.createElement("input"); inp.placeholder = "Exit price"; inp.setAttribute("inputmode", "decimal");
+        var cb = document.createElement("button"); cb.className = "btn small"; cb.textContent = "Close";
+        cb.addEventListener("click", function () {
+          var v = parseFloat(String(inp.value).replace(",", "."));
+          if (!(v > 0)) return;
+          var all = jobs();
+          all.forEach(function (x) { if (x.id === j.id) x.exit = v; });
+          save("tt_journal", all); renderJournal();
+        });
+        cl.appendChild(inp); cl.appendChild(cb); main.appendChild(cl);
+      }
+      var del = document.createElement("button");
+      del.className = "x"; del.textContent = "\u2715"; del.setAttribute("aria-label", "Delete trade");
+      del.addEventListener("click", function () {
+        save("tt_journal", jobs().filter(function (x) { return x.id !== j.id; })); renderJournal();
+      });
+      row.appendChild(main); row.appendChild(del); box.appendChild(row);
+    });
+  }
+  $("jAdd").addEventListener("click", function () {
+    var coin = $("jCoin").value.trim().toUpperCase(), entry = n("jEntry"), stop = n("jStop"), exit = n("jExit"), msg = $("jMsg");
+    if (!/^[A-Z0-9]{2,10}$/.test(coin)) { msg.textContent = "Enter a coin ticker, like BTC."; return; }
+    if (!(entry > 0)) { msg.textContent = "Enter your entry price."; return; }
+    var all = jobs();
+    all.push({ id: Date.now(), coin: coin, side: side, entry: entry, stop: stop > 0 ? stop : 0,
+      exit: exit > 0 ? exit : 0, note: $("jNote").value.trim().slice(0, 120), t: Date.now() });
+    save("tt_journal", all.slice(-200));
+    ["jEntry", "jStop", "jExit", "jNote"].forEach(function (id) { $(id).value = ""; });
+    msg.textContent = "Saved.";
+    renderJournal();
+  });
+  renderJournal();
+})();
+</script>
