@@ -562,3 +562,192 @@ setInterval(load, 30000);
   setInterval(loadNews, 120000);
 })();
 </script>
+<script>
+(function () {
+function backtest(c) {
+  var cl = c.map(function (k) { return k.close; });
+  var e20 = emaArr(cl, 20), e50 = emaArr(cl, 50), e200 = emaArr(cl, 200);
+  var e12 = emaArr(cl, 12), e26 = emaArr(cl, 26);
+  var macd = e12.map(function (v, i) { return v - e26[i]; });
+  var sig = emaArr(macd, 9), rsi = rsiArr(cl, 14), atr = atrArr(c, 14);
+  function bias(i) {
+    var s = 0;
+    s += cl[i] > e200[i] ? 1 : -1;
+    s += e50[i] > e200[i] ? 1 : -1;
+    s += cl[i] > e20[i] ? 1 : -1;
+    s += macd[i] > sig[i] ? 1 : -1;
+    if (rsi[i] > 70) s--; else if (rsi[i] < 30) s++;
+    return s >= 3 ? 1 : s <= -3 ? -1 : 0;
+  }
+  var FEE = 0.001, MAXHOLD = 50, trades = [], i = 200;
+  while (i < c.length - 1) {
+    var b = bias(i);
+    var risk = 1.5 * atr[i];
+    if (!b || !(risk > 0)) { i++; continue; }
+    var entry = cl[i], sl = entry - b * risk, tp = entry + b * 2 * risk;
+    var r = null, j = i + 1, end = Math.min(c.length - 1, i + MAXHOLD);
+    for (; j <= end; j++) {
+      var hitSl = b > 0 ? c[j].low <= sl : c[j].high >= sl;
+      var hitTp = b > 0 ? c[j].high >= tp : c[j].low <= tp;
+      if (hitSl) { r = -1; break; }
+      if (hitTp) { r = 2; break; }
+    }
+    if (r === null) { j = end; r = b * (cl[j] - entry) / risk; }
+    r -= (2 * FEE * entry) / risk;
+    trades.push(r);
+    i = j + 1;
+  }
+  var n = trades.length, wins = 0, sum = 0, gw = 0, gl = 0, peak = 0, cum = 0, dd = 0;
+  trades.forEach(function (r) {
+    if (r > 0) { wins++; gw += r; } else { gl += -r; }
+    sum += r; cum += r;
+    if (cum > peak) peak = cum;
+    if (peak - cum > dd) dd = peak - cum;
+  });
+  var last = c.length - 1;
+  return {
+    n: n, winRate: n ? wins / n * 100 : 0, avgR: n ? sum / n : 0, totalR: sum,
+    pf: gl > 0 ? gw / gl : null, maxDD: dd,
+    hold: (cl[last] / cl[200] - 1) * 100, days: (c[last].time - c[200].time) / 86400
+  };
+}
+
+  function buzz() { try { tg.HapticFeedback.selectionChanged(); } catch (e) {} }
+  function $(id) { return document.getElementById(id); }
+
+  var css = document.createElement("style");
+  css.textContent =
+    "body{padding-bottom:calc(84px + env(safe-area-inset-bottom))}" +
+    ".panel{display:none}.panel.on{display:block}" +
+    ".tabbar{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--panel);padding:8px 12px calc(8px + env(safe-area-inset-bottom));border-top:1px solid rgba(128,128,128,.2);z-index:10}" +
+    ".tabbar button{flex:1;background:none;border:0;color:var(--muted);font:inherit;font-size:.75rem;font-weight:600;display:flex;flex-direction:column;align-items:center;gap:3px;padding:4px 0;cursor:pointer}" +
+    ".tabbar button[aria-current='page']{color:var(--accent)}" +
+    ".tabbar svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}" +
+    ".tool h2{font-size:1.05rem;margin:0 0 4px}.hint{color:var(--muted);font-size:.8rem;margin:0 0 12px}" +
+    ".tool label{display:block;color:var(--muted);font-size:.8rem;margin-bottom:10px}" +
+    ".tool input{display:block;width:100%;margin-top:4px;padding:10px 12px;border-radius:10px;border:1px solid rgba(128,128,128,.3);background:var(--bg);color:var(--text);font:inherit;font-size:1rem}" +
+    ".tool .btn{width:100%;margin-top:4px}" +
+    ".out{margin-top:12px;font-size:.9rem;font-variant-numeric:tabular-nums}" +
+    ".out div{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid rgba(128,128,128,.15)}" +
+    ".out div span{color:var(--muted)}.out p{color:var(--muted);font-size:.8rem;margin:8px 0 0}.out .warn{color:var(--down)}";
+  document.head.appendChild(css);
+
+  var disc = document.querySelector(".disclaimer");
+  function panel(id) {
+    var d = document.createElement("div");
+    d.className = "panel"; d.id = id;
+    disc.parentNode.insertBefore(d, disc);
+    return d;
+  }
+  var pChart = panel("p-chart"), pNews = panel("p-news"), pTools = panel("p-tools");
+  ["coins", "tfs"].forEach(function (id) { pChart.appendChild($(id)); });
+  [".pair", ".price", ".change", "#chart", ".legend", "#signal", "#status", "#refreshBtn"].forEach(function (s) {
+    pChart.appendChild(document.querySelector(s));
+  });
+  var newsEl = document.querySelector(".news");
+  if (newsEl) pNews.appendChild(newsEl); else pNews.textContent = "News isn't installed yet.";
+
+  pTools.innerHTML =
+    '<div class="card tool"><h2>Risk calculator</h2><p class="hint">Find the position size that risks only what you choose.</p>' +
+    '<label>Account size ($)<input id="rcAcct" inputmode="decimal" placeholder="1000"></label>' +
+    '<label>Risk per trade (%)<input id="rcRisk" inputmode="decimal" value="1"></label>' +
+    '<label>Entry price<input id="rcEntry" inputmode="decimal"></label>' +
+    '<label>Stop price<input id="rcStop" inputmode="decimal"></label>' +
+    '<button class="btn small" id="rcFill">Use latest chart signal</button>' +
+    '<div class="out" id="rcOut"></div></div>' +
+    '<div class="card tool"><h2>Strategy backtest</h2><p class="hint">Replays your signal rules on recent history for the coin and timeframe chosen on the Chart tab. Includes a 0.1% fee per side.</p>' +
+    '<button class="btn" id="btRun">Run backtest</button><div class="out" id="btOut"></div></div>';
+
+  var TABS = [
+    ["p-chart", "Chart", "M3 17l5-6 4 4 8-10"],
+    ["p-news", "News", "M5 4h14v16H5zM8 9h8M8 13h8M8 17h5"],
+    ["p-tools", "Tools", "M6 3h12v18H6zM9 7h6M9 12h.01M12 12h.01M15 12h.01M9 16h.01M12 16h.01M15 16h.01"]
+  ];
+  var bar = document.createElement("nav");
+  bar.className = "tabbar";
+  TABS.forEach(function (t) {
+    var b = document.createElement("button");
+    b.dataset.p = t[0];
+    b.innerHTML = '<svg viewBox="0 0 24 24"><path d="' + t[2] + '"/></svg><span>' + t[1] + "</span>";
+    b.addEventListener("click", function () { showTab(t[0]); });
+    bar.appendChild(b);
+  });
+  document.body.appendChild(bar);
+
+  function showTab(id) {
+    [pChart, pNews, pTools].forEach(function (p) { p.classList.toggle("on", p.id === id); });
+    bar.querySelectorAll("button").forEach(function (b) {
+      if (b.dataset.p === id) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+    });
+    if (id === "p-chart") chart.applyOptions({ width: chartEl.clientWidth });
+    if (id === "p-tools") $("btRun").textContent = "Run backtest: " + currentSym + " " + currentTf;
+    window.scrollTo(0, 0);
+  }
+  showTab("p-chart");
+
+  document.addEventListener("click", function (e) {
+    if (e.target.closest && e.target.closest(".btn, .tabbar button")) buzz();
+  });
+
+  /* keep the latest analysis for the calculator */
+  var latest = null, origRender = renderSignal;
+  renderSignal = function (a) { latest = a; origRender(a); };
+
+  /* ---------- risk calculator ---------- */
+  function num(id) { return parseFloat(String($(id).value).replace(",", ".")); }
+  function units(u) { return u < 1 ? u.toFixed(6) : u.toFixed(4); }
+  function calc() {
+    var acct = num("rcAcct"), rp = num("rcRisk"), en = num("rcEntry"), st = num("rcStop"), out = $("rcOut");
+    try { localStorage.setItem("tt_acct", $("rcAcct").value); localStorage.setItem("tt_risk", $("rcRisk").value); } catch (e) {}
+    if (!(acct > 0 && rp > 0 && en > 0 && st > 0 && en !== st)) {
+      out.innerHTML = "<p>Enter account size, risk %, entry and stop.</p>"; return;
+    }
+    var risk = acct * rp / 100, dist = Math.abs(en - st), u = risk / dist, val = u * en, lev = val / acct;
+    var long = st < en, tp2 = long ? en + 2 * dist : en - 2 * dist;
+    var h = "<div><span>Direction</span><b>" + (long ? "Long" : "Short") + "</b></div>" +
+      "<div><span>Money at risk</span><b>" + fmt(risk) + "</b></div>" +
+      "<div><span>Position size</span><b>" + units(u) + "</b></div>" +
+      "<div><span>Position value</span><b>" + fmt(val) + "</b></div>" +
+      "<div><span>Leverage needed</span><b>" + lev.toFixed(2) + "x</b></div>" +
+      "<div><span>2R target</span><b>" + fmt(tp2) + " (+" + fmt(2 * risk) + ")</b></div>";
+    if (rp > 2) h += '<p class="warn">Risking more than 2% per trade is aggressive.</p>';
+    if (lev > 1) h += '<p class="warn">This needs leverage, and a stop gap can lose more than planned.</p>';
+    out.innerHTML = h;
+  }
+  try { $("rcAcct").value = localStorage.getItem("tt_acct") || ""; $("rcRisk").value = localStorage.getItem("tt_risk") || "1"; } catch (e) {}
+  ["rcAcct", "rcRisk", "rcEntry", "rcStop"].forEach(function (id) { $(id).addEventListener("input", calc); });
+  $("rcFill").addEventListener("click", function () {
+    if (!latest) { $("rcOut").innerHTML = "<p>Open the Chart tab first so a signal can load.</p>"; return; }
+    $("rcEntry").value = latest.price.toFixed(latest.price < 10 ? 4 : 2);
+    $("rcStop").value = latest.plan ? latest.plan.sl.toFixed(latest.price < 10 ? 4 : 2) : "";
+    calc();
+    if (!latest.plan) $("rcOut").insertAdjacentHTML("afterbegin", "<p>No setup right now, so add your own stop.</p>");
+  });
+  calc();
+
+  /* ---------- backtest ---------- */
+  $("btRun").addEventListener("click", function () {
+    var out = $("btOut"), sym = currentSym, tf = currentTf;
+    out.innerHTML = "<p>Running...</p>";
+    getCandles(sym, tf).then(function (res) {
+      if (res.candles.length < 260) { out.innerHTML = "<p>Not enough history for this timeframe.</p>"; return; }
+      var r = backtest(res.candles);
+      var verdict = r.n < 30 ? "Too few trades to draw conclusions." :
+        r.avgR > 0 ? "Positive on this sample, but past results never guarantee future ones." :
+        "Negative on this sample. These rules did not beat the fees here.";
+      out.innerHTML =
+        "<div><span>Period tested</span><b>" + Math.round(r.days) + " days</b></div>" +
+        "<div><span>Trades</span><b>" + r.n + "</b></div>" +
+        "<div><span>Win rate</span><b>" + r.winRate.toFixed(0) + "%</b></div>" +
+        "<div><span>Average per trade</span><b>" + r.avgR.toFixed(2) + "R</b></div>" +
+        "<div><span>Total result</span><b>" + r.totalR.toFixed(1) + "R</b></div>" +
+        "<div><span>Profit factor</span><b>" + (r.pf === null ? "n/a" : r.pf.toFixed(2)) + "</b></div>" +
+        "<div><span>Worst drawdown</span><b>" + r.maxDD.toFixed(1) + "R</b></div>" +
+        "<div><span>Buy and hold</span><b>" + (r.hold >= 0 ? "+" : "") + r.hold.toFixed(1) + "%</b></div>" +
+        "<p>" + verdict + " 1R is the amount risked per trade. Source: " + res.source + ".</p>";
+    }).catch(function () {
+      out.innerHTML = '<p class="warn">Couldn\'t load history. Try again in a minute.</p>';
+    });
+  });
+})();
+</script>
