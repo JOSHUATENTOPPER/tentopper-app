@@ -396,3 +396,169 @@ setInterval(load, 30000);
 </script>
 </body>
 </html>
+<script>
+(function () {
+  var css = document.createElement("style");
+  css.textContent =
+    ".news{margin-top:24px}" +
+    ".news-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}" +
+    ".news-head h2{font-size:1.05rem;font-weight:600;margin:0}" +
+    ".live{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:0.8rem}" +
+    ".live i{width:8px;height:8px;border-radius:50%;background:var(--up);display:inline-block}" +
+    ".news-item{display:block;background:var(--panel);border-radius:12px;padding:12px 14px;margin-bottom:8px;color:var(--text);text-decoration:none}" +
+    ".news-item:focus-visible{outline:2px solid var(--text);outline-offset:2px}" +
+    ".news-title{display:block;font-size:0.92rem;font-weight:600;line-height:1.35}" +
+    ".news-meta{display:block;margin-top:4px;color:var(--muted);font-size:0.75rem}" +
+    ".news-note{color:var(--muted);font-size:0.72rem;margin:8px 0 0}";
+  document.head.appendChild(css);
+
+  var wrap = document.createElement("section");
+  wrap.className = "news";
+  wrap.innerHTML =
+    '<div class="news-head"><h2>Crypto news</h2><span class="live"><i></i>Live, 24/7</span></div>' +
+    '<div class="row" id="newsTabs">' +
+    '<button class="btn small" data-f="all" aria-pressed="true">All news</button>' +
+    '<button class="btn small" data-f="coin" aria-pressed="false" id="newsCoinBtn">BTC news</button>' +
+    '</div>' +
+    '<div id="newsList"></div>' +
+    '<p class="status" id="newsStatus">Loading news...</p>' +
+    '<p class="news-note">Headlines come from third-party sources and are not verified or financial advice.</p>';
+  document.getElementById("signal").insertAdjacentElement("afterend", wrap);
+
+  var listEl = document.getElementById("newsList");
+  var statusEl = document.getElementById("newsStatus");
+  var coinBtn = document.getElementById("newsCoinBtn");
+  var filter = "all", newsReq = 0;
+
+  var WORDS = {
+    BTC: /\b(bitcoin|btc)\b/i,
+    ETH: /\b(ethereum|ether|eth)\b/i,
+    SOL: /\b(solana|sol)\b/i
+  };
+
+  function ago(ms) {
+    var s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+    if (s < 60) return "just now";
+    var m = Math.round(s / 60);
+    if (m < 60) return m + "m ago";
+    var h = Math.round(m / 60);
+    if (h < 24) return h + "h ago";
+    return Math.round(h / 24) + "d ago";
+  }
+
+  function fromCryptoCompare(sym) {
+    var url = "https://min-api.cryptocompare.com/data/v2/news/?lang=EN" + (sym ? "&categories=" + sym : "");
+    return timed(url, 7000).then(function (d) {
+      if (!Array.isArray(d.Data) || !d.Data.length) throw new Error("no data");
+      return {
+        source: "CryptoCompare",
+        items: d.Data.map(function (x) {
+          return {
+            title: x.title, url: x.url, time: x.published_on * 1000,
+            source: (x.source_info && x.source_info.name) || x.source || ""
+          };
+        })
+      };
+    });
+  }
+
+  function fromRss(sym) {
+    var feeds = [
+      { name: "CoinDesk", url: "https://www.coindesk.com/arc/outboundfeeds/rss/" },
+      { name: "Cointelegraph", url: "https://cointelegraph.com/rss" }
+    ];
+    return Promise.allSettled(feeds.map(function (f) {
+      return timed("https://api.rss2json.com/v1/api.json?rss_url=" + encodeURIComponent(f.url), 7000)
+        .then(function (d) {
+          if (d.status !== "ok") throw new Error("feed error");
+          return d.items.map(function (x) {
+            return {
+              title: x.title, url: x.link, source: f.name,
+              time: Date.parse(String(x.pubDate).replace(" ", "T") + "Z")
+            };
+          });
+        });
+    })).then(function (results) {
+      var items = [];
+      results.forEach(function (r) { if (r.status === "fulfilled") items = items.concat(r.value); });
+      if (!items.length) throw new Error("no feeds");
+      if (sym) items = items.filter(function (i) { return WORDS[sym].test(i.title); });
+      items.sort(function (a, b) { return b.time - a.time; });
+      return { source: "CoinDesk and Cointelegraph", items: items };
+    });
+  }
+
+  function render(items) {
+    listEl.textContent = "";
+    items.slice(0, 15).forEach(function (it) {
+      if (!it.title || !/^https?:\/\//i.test(it.url)) return;
+      var a = document.createElement("a");
+      a.className = "news-item";
+      a.href = it.url;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      var t = document.createElement("span");
+      t.className = "news-title";
+      t.textContent = it.title;
+      var m = document.createElement("span");
+      m.className = "news-meta";
+      m.textContent = (it.source ? it.source + ", " : "") + (isNaN(it.time) ? "" : ago(it.time));
+      a.appendChild(t);
+      a.appendChild(m);
+      a.addEventListener("click", function (e) {
+        if (tg && tg.openLink) { e.preventDefault(); tg.openLink(it.url); }
+      });
+      listEl.appendChild(a);
+    });
+    if (!listEl.children.length) {
+      var p = document.createElement("p");
+      p.className = "status";
+      p.textContent = "No recent stories for this coin. Try All news.";
+      listEl.appendChild(p);
+    }
+  }
+
+  function loadNews() {
+    var id = ++newsReq;
+    var sym = filter === "coin" ? currentSym : null;
+    statusEl.className = "status";
+    statusEl.textContent = "Updating news...";
+    fromCryptoCompare(sym)
+      .catch(function () { return fromRss(sym); })
+      .then(function (res) {
+        if (id !== newsReq) return;
+        render(res.items);
+        statusEl.textContent = "Updated " + new Date().toLocaleTimeString() + " via " + res.source;
+      })
+      .catch(function () {
+        if (id !== newsReq) return;
+        statusEl.className = "status error";
+        statusEl.textContent = "Couldn't load news. Check your connection, then try again in a minute.";
+      });
+  }
+
+  function syncCoinLabel() { coinBtn.textContent = currentSym + " news"; }
+  syncCoinLabel();
+
+  document.querySelectorAll("#newsTabs .btn").forEach(function (b) {
+    b.addEventListener("click", function () {
+      filter = b.dataset.f;
+      document.querySelectorAll("#newsTabs .btn").forEach(function (x) {
+        x.setAttribute("aria-pressed", String(x === b));
+      });
+      loadNews();
+    });
+  });
+  document.querySelectorAll("#coins .btn").forEach(function (b) {
+    b.addEventListener("click", function () {
+      setTimeout(function () {
+        syncCoinLabel();
+        if (filter === "coin") loadNews();
+      }, 0);
+    });
+  });
+
+  loadNews();
+  setInterval(loadNews, 120000);
+})();
+</script>
